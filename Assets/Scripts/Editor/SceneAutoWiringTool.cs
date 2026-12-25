@@ -56,8 +56,19 @@ namespace HoldemRoguelike.EditorTools
             Undo.SetCurrentGroupName("Auto-Setup InkCloth Panel & Wire All Managers");
             int undoGroup = Undo.GetCurrentGroup();
 
-            // 0. 同步正式遊戲標題《開牌之前》（BEFORE THE SHOWDOWN）、精簡主選單 3 鈕與左下角生涯戰績卡
-            BuildOrUpdateStartMenu(out Button startBtn, out Button menuRulesBtn, out Button menuItemsBtn, out TMP_Text careerStatsBodyText);
+            // 0. 同步正式遊戲標題《開牌之前》（BEFORE THE SHOWDOWN）、主選單按鈕群與左下角生涯戰績卡
+            BuildOrUpdateStartMenu(
+                out TMP_Text startMenuTitleText,
+                out Button continueRunBtn,
+                out Button startBtn,
+                out TMP_Text startBtnLabelText,
+                out Button menuRulesBtn,
+                out Button menuItemsBtn,
+                out Button menuAchievementsBtn,
+                out Button quitBtn,
+                out TMP_Text careerStatsTierTitleText,
+                out Outline careerStatsBoxOutline,
+                out TMP_Text careerStatsBodyText);
 
             // 1. 建立（或重建）InkClothAdjustPanel（預設隱藏）、Raise_Btn、Fold_Btn、BetStake_Box
             GameObject inkClothPanel = BuildOrRebuildInkClothPanel(battlePanel.transform);
@@ -68,10 +79,13 @@ namespace HoldemRoguelike.EditorTools
             Button cancelItemBtn = EnsurePhaseMsgBoxAndCancelButton(battlePanel.transform);
             WidenBossNameText(battlePanel.transform);
 
-            // 1-2. 建立常駐 [規則] 按鈕、共用彈窗、右側情報欄、結算衝擊大字橫幅（全屏點擊關閉）與輕量底部 Boss 字幕條（全屏點擊推進）
+            // 1-2. 建立常駐 [規則] 與 [返回大廳] 按鈕、共用彈窗、右側情報欄、結算衝擊大字橫幅與輕量底部 Boss 字幕條
             Button rulesBtn = EnsureTopBarRulesButton();
+            Button topBarLobbyBtn = EnsureTopBarLobbyButton();
+            EnsureResultPanelDualButtons(out Button playAgainBtn, out Button returnToLobbyBtn);
             Transform canvasTrans = battlePanel.transform.parent;
             GameObject rulesPopup = BuildOrRebuildRulesPopupPanel(canvasTrans);
+            GameObject confirmNewRunDialog = BuildOrRebuildConfirmNewRunDialog(canvasTrans);
             GameObject suitPicker = BuildOrRebuildSuitPickerPanel(canvasTrans);
             GameObject optionPicker = BuildOrRebuildCardOptionPickerPanel(canvasTrans);
             GameObject deckPicker = BuildOrRebuildDeckPickerPanel(canvasTrans);
@@ -81,6 +95,10 @@ namespace HoldemRoguelike.EditorTools
             BattleInspectorPanelController battleInspectorCtrl = BuildOrRebuildBattleInspectorPanel(battlePanel.transform);
             GameObject resolutionBanner = BuildOrRebuildResolutionBannerOverlay(battlePanel.transform);
             BossSubtitleBarController bossSubtitleCtrl = BuildOrRebuildBossSubtitleBar(canvasTrans);
+            PrologueController prologueCtrl = BuildOrRebuildProloguePanel(canvasTrans);
+            GameObject achievementsPanel = BuildOrRebuildAchievementsPanel(canvasTrans);
+            BuildOrRebuildAchievementToastBanner(canvasTrans);
+            TMP_Text demoToastText = BuildOrRebuildDemoToastText(canvasTrans);
             EnsureShopAndBlacksmithControls();
             EnsureEventPanelButtonBar();
             EnsureMapPanelLayoutAndProgressBar();
@@ -94,12 +112,13 @@ namespace HoldemRoguelike.EditorTools
                 oldSwapBtn.gameObject.SetActive(false);
             }
 
-            // 2. 確保 GameManagers 掛齊 4 支 Manager 與 BattlePresenter2D
+            // 2. 確保 GameManagers 掛齊 4 支 Manager、BattlePresenter2D 與常駐熱鍵控制器 PresentationHotkeyController
             UIManager uiManager = GetOrAddComponent<UIManager>(gameManagersObj);
             GameManager gameManager = GetOrAddComponent<GameManager>(gameManagersObj);
             LocationManager locationManager = GetOrAddComponent<LocationManager>(gameManagersObj);
             MapGenerator mapGenerator = GetOrAddComponent<MapGenerator>(gameManagersObj);
             BattlePresenter2D battlePresenter = GetOrAddComponent<BattlePresenter2D>(gameManagersObj);
+            PresentationHotkeyController hotkeyController = GetOrAddComponent<PresentationHotkeyController>(gameManagersObj);
 
             // 2-1. 為戰鬥道具欄與 9 張場上 CardUI 掛載並綁定懸停偵測元件 UIHoverInspectable
             AttachAndWireBattleHoverInspectables(battlePanel.transform, gameManager);
@@ -107,7 +126,7 @@ namespace HoldemRoguelike.EditorTools
             List<string> missingWarnings = new List<string>();
 
             // 3. 自動綁定所有 Inspector 欄位
-            WireUIManager(uiManager, betStakeText, battleInspectorCtrl, menuRulesBtn, menuItemsBtn, careerStatsBodyText, rulesBtn, rulesPopup, suitPicker, optionPicker, deckPicker, missingWarnings);
+            WireUIManager(uiManager, startMenuTitleText, betStakeText, battleInspectorCtrl, topBarLobbyBtn, continueRunBtn, startBtnLabelText, menuRulesBtn, menuItemsBtn, menuAchievementsBtn, quitBtn, careerStatsTierTitleText, careerStatsBoxOutline, careerStatsBodyText, prologueCtrl, confirmNewRunDialog, returnToLobbyBtn, achievementsPanel, rulesBtn, rulesPopup, suitPicker, optionPicker, deckPicker, missingWarnings);
             WireBattlePresenter2D(battlePresenter, uiManager, bossSubtitleCtrl, resolutionBanner, missingWarnings);
             WireGameManager(
                 gameManager,
@@ -122,7 +141,8 @@ namespace HoldemRoguelike.EditorTools
                 overflowPanel.transform,
                 missingWarnings);
             WireLocationManager(locationManager, gameManager, uiManager, missingWarnings);
-            WireMapGenerator(mapGenerator, gameManager, locationManager, uiManager, startBtn, missingWarnings);
+            WireMapGenerator(mapGenerator, gameManager, locationManager, uiManager, startBtn, playAgainBtn, missingWarnings);
+            WirePresentationHotkeyController(hotkeyController, gameManager, uiManager, mapGenerator, demoToastText, missingWarnings);
 
             Undo.CollapseUndoOperations(undoGroup);
             EditorSceneManager.MarkSceneDirty(gameManagersObj.scene);
@@ -162,18 +182,88 @@ namespace HoldemRoguelike.EditorTools
         public static void ResetCareerStats()
         {
             CareerStats.ResetAll();
-            Debug.Log("[SceneAutoWiringTool] 已歸零所有生涯戰績紀錄（BTS_Career_*）。");
+            AchievementManager.ResetSelectedCardBack();
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[SceneAutoWiringTool] 已歸零所有生涯戰績紀錄（BTS_Career_*）並重置牌背為經典暗紅。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Reset Prologue Seen Flag", priority = 4)]
+        public static void ResetPrologueSeenFlag()
+        {
+            PrologueController.ResetPrologueSeen();
+            Debug.Log("[SceneAutoWiringTool] 已清除序章已讀紀錄（BTS_PrologueSeen），下次點擊「坐上牌桌」將重播 3 句短序章。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Reset Achievements", priority = 5)]
+        public static void ResetAchievements()
+        {
+            AchievementManager.ResetAll();
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[SceneAutoWiringTool] 已清除全部 20 項成就紀錄（BTS_Ach_*）與牌背設定。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Debug Achievements/Unlock 25% (5 / 20)", priority = 100)]
+        public static void DebugUnlock25Percent()
+        {
+            AchievementManager.DebugSetUnlockedFirstN(5);
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[Debug Achievements] 已設為 25%（5 / 20）：稱號「前廳常客」、解鎖銀紋暗卡。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Debug Achievements/Unlock 50% (10 / 20)", priority = 101)]
+        public static void DebugUnlock50Percent()
+        {
+            AchievementManager.DebugSetUnlockedFirstN(10);
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[Debug Achievements] 已設為 50%（10 / 20）：稱號「改則老千」、解鎖染墨秘紋。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Debug Achievements/Unlock 100% (20 / 20)", priority = 102)]
+        public static void DebugUnlock100Percent()
+        {
+            AchievementManager.DebugSetUnlockedFirstN(20);
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[Debug Achievements] 已設為 100%（20 / 20）：稱號「莊家之上」、解鎖皇家敕令與第 1 步墨破牆台詞。");
+        }
+
+        [MenuItem("Tools/Holdem UI/Debug Achievements/Reset All Achievements & Card Back", priority = 103)]
+        public static void DebugResetAllAchievementsAndCardBack()
+        {
+            AchievementManager.ResetAll();
+            RefreshRuntimeUIIfPlaying();
+            Debug.Log("[Debug Achievements] 已重置全部 20 項成就與牌背主題回初始狀態。");
+        }
+
+        private static void RefreshRuntimeUIIfPlaying()
+        {
+            if (!Application.isPlaying) return;
+            UIManager activeUi = Object.FindFirstObjectByType<UIManager>();
+            activeUi?.RefreshAllAchievementRelatedUI();
         }
 
         private static void BuildOrUpdateStartMenu(
+            out TMP_Text startMenuTitleText,
+            out Button continueRunBtn,
             out Button startBtn,
+            out TMP_Text startBtnLabelText,
             out Button menuRulesBtn,
             out Button menuItemsBtn,
+            out Button menuAchievementsBtn,
+            out Button quitBtn,
+            out TMP_Text careerStatsTierTitleText,
+            out Outline careerStatsBoxOutline,
             out TMP_Text careerStatsBodyText)
         {
+            startMenuTitleText = null;
+            continueRunBtn = null;
             startBtn = null;
+            startBtnLabelText = null;
             menuRulesBtn = null;
             menuItemsBtn = null;
+            menuAchievementsBtn = null;
+            quitBtn = null;
+            careerStatsTierTitleText = null;
+            careerStatsBoxOutline = null;
             careerStatsBodyText = null;
 
             GameObject startMenu = FindSceneObjectByName("StartMenuPanel");
@@ -205,6 +295,7 @@ namespace HoldemRoguelike.EditorTools
                 {
                     Undo.RecordObject(titleTmp, "Update GameTitle_Text");
                     titleTmp.text = "開牌之前";
+                    startMenuTitleText = titleTmp;
                 }
             }
 
@@ -238,10 +329,24 @@ namespace HoldemRoguelike.EditorTools
                 }
             }
 
-            // 垂直排列 3 顆主按鈕：坐上牌桌 / 牌桌規則 / 道具圖鑑
+            // 垂直排列主按鈕群：繼續牌局（預設隱藏，暖金框）/ 坐上牌桌 / 牌桌規則 / 道具圖鑑 / 成就殿堂 / 離開遊戲
+            DestroyChildIfExists(startMenu.transform, "ContinueRun_Btn");
             DestroyChildIfExists(startMenu.transform, "Start_Btn");
             DestroyChildIfExists(startMenu.transform, "MenuRules_Btn");
             DestroyChildIfExists(startMenu.transform, "MenuItems_Btn");
+            DestroyChildIfExists(startMenu.transform, "MenuAchievements_Btn");
+            DestroyChildIfExists(startMenu.transform, "Quit_Btn");
+
+            CreateButton(
+                "ContinueRun_Btn",
+                startMenu.transform,
+                label: "繼續牌局",
+                font: font,
+                fontSize: 32f,
+                bgColor: new Color(0.28f, 0.21f, 0.09f, 0.98f),
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(0f, 86f),
+                sizeDelta: new Vector2(440f, 74f));
 
             CreateButton(
                 "Start_Btn",
@@ -251,36 +356,78 @@ namespace HoldemRoguelike.EditorTools
                 fontSize: 34f,
                 bgColor: new Color(0.68f, 0.18f, 0.22f, 1f),
                 btnSprite: uiSprite,
-                anchoredPos: new Vector2(0f, -15f),
-                sizeDelta: new Vector2(440f, 88f));
+                anchoredPos: new Vector2(0f, 0f),
+                sizeDelta: new Vector2(440f, 78f));
 
             CreateButton(
                 "MenuRules_Btn",
                 startMenu.transform,
                 label: "牌桌規則",
                 font: font,
-                fontSize: 30f,
+                fontSize: 27f,
                 bgColor: RulesBtnColor,
                 btnSprite: uiSprite,
-                anchoredPos: new Vector2(0f, -125f),
-                sizeDelta: new Vector2(440f, 78f));
+                anchoredPos: new Vector2(0f, -88f),
+                sizeDelta: new Vector2(440f, 64f));
 
             CreateButton(
                 "MenuItems_Btn",
                 startMenu.transform,
                 label: "道具圖鑑",
                 font: font,
-                fontSize: 30f,
+                fontSize: 27f,
                 bgColor: MinusBtnColor,
                 btnSprite: uiSprite,
-                anchoredPos: new Vector2(0f, -225f),
-                sizeDelta: new Vector2(440f, 78f));
+                anchoredPos: new Vector2(0f, -164f),
+                sizeDelta: new Vector2(440f, 64f));
+
+            CreateButton(
+                "MenuAchievements_Btn",
+                startMenu.transform,
+                label: "成就殿堂",
+                font: font,
+                fontSize: 27f,
+                bgColor: new Color(0.46f, 0.34f, 0.14f, 1f),
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(0f, -240f),
+                sizeDelta: new Vector2(440f, 64f));
+
+            CreateButton(
+                "Quit_Btn",
+                startMenu.transform,
+                label: "離開遊戲",
+                font: font,
+                fontSize: 24f,
+                bgColor: new Color(0.24f, 0.14f, 0.16f, 0.96f),
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(0f, -316f),
+                sizeDelta: new Vector2(440f, 60f));
+
+            continueRunBtn = FindChildComponent<Button>(startMenu.transform, "ContinueRun_Btn");
+            if (continueRunBtn != null)
+            {
+                Outline contOutline = continueRunBtn.gameObject.AddComponent<Outline>();
+                contOutline.effectColor = new Color(0.961f, 0.824f, 0.463f, 0.96f); // 暖金醒目框
+                contOutline.effectDistance = new Vector2(2.5f, -2.5f);
+                TMP_Text contTmp = continueRunBtn.GetComponentInChildren<TMP_Text>(true);
+                if (contTmp != null) contTmp.color = new Color(1.0f, 0.93f, 0.72f, 1f);
+                continueRunBtn.gameObject.SetActive(false); // 預設隱藏，僅於暫停牌局時顯示
+            }
 
             startBtn = FindChildComponent<Button>(startMenu.transform, "Start_Btn");
+            startBtnLabelText = startBtn != null ? startBtn.GetComponentInChildren<TMP_Text>(true) : null;
             menuRulesBtn = FindChildComponent<Button>(startMenu.transform, "MenuRules_Btn");
             menuItemsBtn = FindChildComponent<Button>(startMenu.transform, "MenuItems_Btn");
+            menuAchievementsBtn = FindChildComponent<Button>(startMenu.transform, "MenuAchievements_Btn");
+            quitBtn = FindChildComponent<Button>(startMenu.transform, "Quit_Btn");
+            if (quitBtn != null)
+            {
+                Outline quitOutline = quitBtn.gameObject.AddComponent<Outline>();
+                quitOutline.effectColor = new Color(0.55f, 0.34f, 0.38f, 0.80f);
+                quitOutline.effectDistance = new Vector2(1.5f, -1.5f);
+            }
 
-            // 左下角輕量生涯戰績卡 CareerStats_Box（Bottom-Left, Pivot (0,0), (48, 48), 340 x 185）
+            // 左下角輕量生涯戰績卡 CareerStats_Box（Bottom-Left, Pivot (0,0), (48, 48), 350 x 245，與中央主按鈕淨空 342px）
             DestroyChildIfExists(startMenu.transform, "CareerStats_Box");
             GameObject statsBox = CreateUIObject("CareerStats_Box", startMenu.transform);
             RectTransform statsRt = statsBox.GetComponent<RectTransform>();
@@ -288,7 +435,7 @@ namespace HoldemRoguelike.EditorTools
             statsRt.anchorMax = Vector2.zero;
             statsRt.pivot = Vector2.zero;
             statsRt.anchoredPosition = new Vector2(48f, 48f);
-            statsRt.sizeDelta = new Vector2(340f, 185f);
+            statsRt.sizeDelta = new Vector2(350f, 245f);
 
             Image statsBg = statsBox.AddComponent<Image>();
             statsBg.sprite = uiSprite;
@@ -298,7 +445,8 @@ namespace HoldemRoguelike.EditorTools
 
             Outline statsOutline = statsBox.AddComponent<Outline>();
             statsOutline.effectColor = new Color(0.46f, 0.52f, 0.64f, 0.78f);
-            statsOutline.effectDistance = new Vector2(2f, -2f);
+            statsOutline.effectDistance = new Vector2(2.5f, -2.5f);
+            careerStatsBoxOutline = statsOutline;
 
             CreateTMPText(
                 "CareerStatsTitle_Text",
@@ -309,7 +457,7 @@ namespace HoldemRoguelike.EditorTools
                 color: new Color(0.98f, 0.86f, 0.52f, 1f),
                 alignment: TextAlignmentOptions.MidlineLeft,
                 anchoredPos: Vector2.zero,
-                sizeDelta: new Vector2(304f, 34f));
+                sizeDelta: new Vector2(314f, 30f));
             TMP_Text statsTitleTmp = FindChildComponent<TMP_Text>(statsBox.transform, "CareerStatsTitle_Text");
             if (statsTitleTmp != null)
             {
@@ -321,11 +469,35 @@ namespace HoldemRoguelike.EditorTools
             }
 
             CreateTMPText(
-                "CareerStatsBody_Text",
+                "CareerStatsTierTitle_Text",
                 statsBox.transform,
-                text: "通關 / 場次：0 / 0\n最高進度：—\n單手最高傷害：0 HP\n歷史最強成牌：—",
+                text: "稱號：初入前廳",
                 font: font,
                 fontSize: 19f,
+                color: new Color(0.76f, 0.82f, 0.90f, 1f),
+                alignment: TextAlignmentOptions.MidlineLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(314f, 28f));
+            careerStatsTierTitleText = FindChildComponent<TMP_Text>(statsBox.transform, "CareerStatsTierTitle_Text");
+            if (careerStatsTierTitleText != null)
+            {
+                RectTransform rt = careerStatsTierTitleText.rectTransform;
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(18f, -44f);
+                careerStatsTierTitleText.enableAutoSizing = true;
+                careerStatsTierTitleText.fontSizeMin = 15f;
+                careerStatsTierTitleText.fontSizeMax = 20f;
+                careerStatsTierTitleText.textWrappingMode = TextWrappingModes.NoWrap;
+            }
+
+            CreateTMPText(
+                "CareerStatsBody_Text",
+                statsBox.transform,
+                text: "通關 / 場次：0 / 0\n最高進度：—\n單手最高傷害：0 HP\n歷史最強成牌：—\n成就解鎖：0 / 20",
+                font: font,
+                fontSize: 18f,
                 color: new Color(0.90f, 0.92f, 0.96f, 0.95f),
                 alignment: TextAlignmentOptions.TopLeft,
                 anchoredPos: Vector2.zero,
@@ -337,12 +509,12 @@ namespace HoldemRoguelike.EditorTools
                 rt.anchorMin = Vector2.zero;
                 rt.anchorMax = Vector2.one;
                 rt.offsetMin = new Vector2(18f, 12f);
-                rt.offsetMax = new Vector2(-18f, -48f);
+                rt.offsetMax = new Vector2(-18f, -78f);
                 careerStatsBodyText.fontStyle = FontStyles.Normal;
-                careerStatsBodyText.lineSpacing = 6f;
+                careerStatsBodyText.lineSpacing = 5f;
                 careerStatsBodyText.enableAutoSizing = true;
-                careerStatsBodyText.fontSizeMin = 16f;
-                careerStatsBodyText.fontSizeMax = 20f;
+                careerStatsBodyText.fontSizeMin = 15f;
+                careerStatsBodyText.fontSizeMax = 19f;
             }
         }
 
@@ -483,6 +655,186 @@ namespace HoldemRoguelike.EditorTools
             }
 
             return created.GetComponent<Button>();
+        }
+
+        private static Button EnsureTopBarLobbyButton()
+        {
+            GameObject topBar = FindSceneObjectByName("TopBar_HUD");
+            if (topBar == null)
+            {
+                return null;
+            }
+
+            Transform existing = FindChildRecursive(topBar.transform, "TopBarLobby_Btn");
+            if (existing != null)
+            {
+                Undo.DestroyObjectImmediate(existing.gameObject);
+            }
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            CreateButton(
+                "TopBarLobby_Btn",
+                topBar.transform,
+                label: "返回大廳",
+                font: font,
+                fontSize: 22f,
+                bgColor: new Color(0.20f, 0.22f, 0.28f, 0.95f),
+                btnSprite: uiSprite,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(148f, 52f));
+
+            Transform created = FindChildRecursive(topBar.transform, "TopBarLobby_Btn");
+            if (created == null)
+            {
+                return null;
+            }
+
+            Outline outline = created.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0.68f, 0.60f, 0.42f, 0.72f);
+            outline.effectDistance = new Vector2(1.5f, -1.5f);
+
+            LayoutElement le = created.gameObject.AddComponent<LayoutElement>();
+            le.minWidth = 136f;
+            le.preferredWidth = 148f;
+            le.flexibleWidth = 0f;
+            le.preferredHeight = 52f;
+
+            if (topBar.transform is RectTransform topRect)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate(topRect);
+            }
+
+            return created.GetComponent<Button>();
+        }
+
+        private static void EnsureResultPanelDualButtons(out Button playAgainBtn, out Button returnToLobbyBtn)
+        {
+            playAgainBtn = null;
+            returnToLobbyBtn = null;
+
+            GameObject resultPanel = FindSceneObjectByName("ResultPanel");
+            if (resultPanel == null)
+            {
+                return;
+            }
+
+            // 隱藏或移除舊版單一 Restart_Btn，改用對稱並排雙按鈕列 ResultButtons_Bar
+            Transform legacyRestart = FindChildRecursive(resultPanel.transform, "Restart_Btn");
+            if (legacyRestart != null && legacyRestart.gameObject.activeSelf)
+            {
+                Undo.RecordObject(legacyRestart.gameObject, "Hide Legacy Restart_Btn");
+                legacyRestart.gameObject.SetActive(false);
+            }
+
+            DestroyChildIfExists(resultPanel.transform, "ResultButtons_Bar");
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            GameObject barObj = CreateUIObject("ResultButtons_Bar", resultPanel.transform);
+            RectTransform barRt = barObj.GetComponent<RectTransform>();
+            barRt.anchorMin = new Vector2(0.5f, 0f);
+            barRt.anchorMax = new Vector2(0.5f, 0f);
+            barRt.pivot = new Vector2(0.5f, 0.5f);
+            barRt.anchoredPosition = new Vector2(0f, 132f);
+            barRt.sizeDelta = new Vector2(680f, 84f);
+
+            HorizontalLayoutGroup hlg = barObj.AddComponent<HorizontalLayoutGroup>();
+            hlg.childAlignment = TextAnchor.MiddleCenter;
+            hlg.spacing = 48f;
+            hlg.childControlWidth = false;
+            hlg.childControlHeight = false;
+            hlg.childForceExpandWidth = false;
+            hlg.childForceExpandHeight = false;
+
+            CreateButton(
+                "PlayAgain_Btn",
+                barObj.transform,
+                label: "再來一局",
+                font: font,
+                fontSize: 28f,
+                bgColor: new Color(0.68f, 0.18f, 0.22f, 1f),
+                btnSprite: uiSprite,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(300f, 74f));
+
+            CreateButton(
+                "ReturnToLobby_Btn",
+                barObj.transform,
+                label: "返回大廳",
+                font: font,
+                fontSize: 28f,
+                bgColor: new Color(0.22f, 0.25f, 0.34f, 0.98f),
+                btnSprite: uiSprite,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(300f, 74f));
+
+            playAgainBtn = FindChildComponent<Button>(barObj.transform, "PlayAgain_Btn");
+            returnToLobbyBtn = FindChildComponent<Button>(barObj.transform, "ReturnToLobby_Btn");
+            if (returnToLobbyBtn != null)
+            {
+                Outline lobbyOutline = returnToLobbyBtn.gameObject.AddComponent<Outline>();
+                lobbyOutline.effectColor = new Color(0.76f, 0.64f, 0.40f, 0.85f);
+                lobbyOutline.effectDistance = new Vector2(2f, -2f);
+            }
+        }
+
+        private static GameObject BuildOrRebuildConfirmNewRunDialog(Transform canvasTransform)
+        {
+            if (canvasTransform == null)
+            {
+                return null;
+            }
+
+            DestroyChildIfExists(canvasTransform, "ConfirmNewRun_Dialog");
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            GameObject overlay = CreateFullScreenOverlay("ConfirmNewRun_Dialog", canvasTransform, uiSprite);
+            GameObject card = CreatePopupCard("ConfirmNewRunCard", overlay.transform, new Vector2(680f, 270f), uiSprite);
+
+            Outline cardOutline = card.AddComponent<Outline>();
+            cardOutline.effectColor = new Color(0.831f, 0.659f, 0.341f, 0.92f);
+            cardOutline.effectDistance = new Vector2(2.5f, -2.5f);
+
+            CreateTMPText(
+                "ConfirmNewRun_Text",
+                card.transform,
+                text: "目前尚有進行中的牌局，確定要放棄進度並開啟新局嗎？",
+                font: font,
+                fontSize: 26f,
+                color: new Color(0.95f, 0.93f, 0.88f, 1f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: new Vector2(0f, 44f),
+                sizeDelta: new Vector2(600f, 96f));
+
+            CreateButton(
+                "ConfirmNewRunYes_Btn",
+                card.transform,
+                label: "確定開新局",
+                font: font,
+                fontSize: 24f,
+                bgColor: new Color(0.68f, 0.18f, 0.22f, 1f),
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(-138f, -68f),
+                sizeDelta: new Vector2(240f, 62f));
+
+            CreateButton(
+                "ConfirmNewRunCancel_Btn",
+                card.transform,
+                label: "取消",
+                font: font,
+                fontSize: 24f,
+                bgColor: FoldBtnColor,
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(138f, -68f),
+                sizeDelta: new Vector2(240f, 62f));
+
+            overlay.SetActive(false);
+            return overlay;
         }
 
         private static GameObject BuildOrRebuildRulesPopupPanel(Transform canvasTransform)
@@ -981,106 +1333,148 @@ namespace HoldemRoguelike.EditorTools
             TMP_FontAsset font = LoadFontAsset();
             Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
 
-            // 1. 頂部標題防溢位
-            Transform titleTrans = FindChildRecursive(mapPanel.transform, "MapTitle_Text");
-            if (titleTrans is RectTransform titleRt)
+            // 隱藏舊版單排節點與底部膠囊列，改用染墨卷軸連線路徑圖
+            Transform legacyTitle = FindChildRecursive(mapPanel.transform, "MapTitle_Text");
+            if (legacyTitle != null && legacyTitle.gameObject.activeSelf)
             {
-                Undo.RecordObject(titleRt, "Position MapTitle_Text");
-                titleRt.anchorMin = new Vector2(0.5f, 1f);
-                titleRt.anchorMax = new Vector2(0.5f, 1f);
-                titleRt.pivot = new Vector2(0.5f, 0.5f);
-                titleRt.anchoredPosition = new Vector2(0f, -170f);
-                titleRt.sizeDelta = new Vector2(1600f, 76f);
-
-                TMP_Text titleTmp = titleTrans.GetComponent<TMP_Text>();
-                if (titleTmp != null)
-                {
-                    Undo.RecordObject(titleTmp, "AutoSize MapTitle_Text");
-                    titleTmp.textWrappingMode = TextWrappingModes.NoWrap;
-                    titleTmp.enableAutoSizing = true;
-                    titleTmp.fontSizeMin = 24f;
-                    titleTmp.fontSizeMax = 40f;
-                }
+                Undo.RecordObject(legacyTitle.gameObject, "Hide Legacy MapTitle_Text");
+                legacyTitle.gameObject.SetActive(false);
             }
 
-            // 2. 中間節點卡片列（1～3 顆節點卡片，水平置中防重疊）
-            Transform floorRowTrans = FindChildRecursive(mapPanel.transform, "FloorColumns_Row");
-            if (floorRowTrans is RectTransform rowRt)
+            Transform legacyFloorRow = FindChildRecursive(mapPanel.transform, "FloorColumns_Row");
+            if (legacyFloorRow != null && legacyFloorRow.gameObject.activeSelf)
             {
-                Undo.RecordObject(rowRt, "Configure FloorColumns_Row");
-                rowRt.anchorMin = new Vector2(0.5f, 0.5f);
-                rowRt.anchorMax = new Vector2(0.5f, 0.5f);
-                rowRt.pivot = new Vector2(0.5f, 0.5f);
-                rowRt.anchoredPosition = new Vector2(0f, 18f);
-                rowRt.sizeDelta = new Vector2(1680f, 420f);
-
-                HorizontalLayoutGroup hlg = GetOrAddComponent<HorizontalLayoutGroup>(floorRowTrans.gameObject);
-                Undo.RecordObject(hlg, "Configure FloorColumns_Row Layout");
-                hlg.childAlignment = TextAnchor.MiddleCenter;
-                hlg.spacing = 52f;
-                hlg.childControlWidth = false;
-                hlg.childControlHeight = false;
-                hlg.childForceExpandWidth = false;
-                hlg.childForceExpandHeight = false;
+                Undo.RecordObject(legacyFloorRow.gameObject, "Hide Legacy FloorColumns_Row");
+                legacyFloorRow.gameObject.SetActive(false);
             }
 
-            // 3. 底部 10 步進度總覽列 MapProgress_Bar（標出已完成／目前／未來 Boss 與菁英位置）
             DestroyChildIfExists(mapPanel.transform, "MapProgress_Bar");
-            GameObject progressBar = CreateUIObject("MapProgress_Bar", mapPanel.transform);
-            RectTransform barRt = progressBar.GetComponent<RectTransform>();
-            barRt.anchorMin = new Vector2(0.5f, 0f);
-            barRt.anchorMax = new Vector2(0.5f, 0f);
-            barRt.pivot = new Vector2(0.5f, 0.5f);
-            barRt.anchoredPosition = new Vector2(0f, 88f);
-            barRt.sizeDelta = new Vector2(1780f, 76f);
+            DestroyChildIfExists(mapPanel.transform, "MapScroll_Frame");
 
-            Image barBg = progressBar.AddComponent<Image>();
-            barBg.sprite = uiSprite;
-            barBg.type = Image.Type.Sliced;
-            barBg.color = new Color(0.05f, 0.06f, 0.09f, 0.84f);
+            // 1. 建立暗色染墨卷軸外框 MapScroll_Frame（1740 x 780，留出 TopBar_HUD 與四邊呼吸空間，未來可直接疊在 3D 牌桌上）
+            GameObject scrollFrame = CreateUIObject("MapScroll_Frame", mapPanel.transform);
+            RectTransform scrollRt = scrollFrame.GetComponent<RectTransform>();
+            SetCenteredRect(scrollRt, new Vector2(0f, -30f), new Vector2(1740f, 780f));
 
-            HorizontalLayoutGroup barLayout = progressBar.AddComponent<HorizontalLayoutGroup>();
-            barLayout.padding = new RectOffset(14, 14, 8, 8);
-            barLayout.childAlignment = TextAnchor.MiddleCenter;
-            barLayout.spacing = 12f;
-            barLayout.childControlWidth = false;
-            barLayout.childControlHeight = false;
-            barLayout.childForceExpandWidth = false;
-            barLayout.childForceExpandHeight = false;
+            Image scrollBg = scrollFrame.AddComponent<Image>();
+            scrollBg.sprite = uiSprite;
+            scrollBg.type = Image.Type.Sliced;
+            scrollBg.color = new Color(0.05f, 0.05f, 0.08f, 0.90f);
+            scrollBg.raycastTarget = false;
 
-            for (int i = 0; i < 10; i++)
+            Outline scrollOutline = scrollFrame.AddComponent<Outline>();
+            scrollOutline.effectColor = new Color(0.68f, 0.54f, 0.28f, 0.86f);
+            scrollOutline.effectDistance = new Vector2(2.5f, -2.5f);
+
+            // 2. 層級 1：MapLines_Container（路徑連線層，永遠在節點下方，內部所有線段 raycastTarget = false）
+            GameObject linesContainer = CreateUIObject("MapLines_Container", scrollFrame.transform);
+            RectTransform linesRt = linesContainer.GetComponent<RectTransform>();
+            linesRt.anchorMin = Vector2.zero;
+            linesRt.anchorMax = Vector2.one;
+            linesRt.offsetMin = new Vector2(50f, 100f);
+            linesRt.offsetMax = new Vector2(-50f, -90f);
+
+            // 3. 層級 2：MapNodes_Container（節點按鈕層，與連線層共用完全相同的座標空間 1640 x 590）
+            GameObject nodesContainer = CreateUIObject("MapNodes_Container", scrollFrame.transform);
+            RectTransform nodesRt = nodesContainer.GetComponent<RectTransform>();
+            nodesRt.anchorMin = Vector2.zero;
+            nodesRt.anchorMax = Vector2.one;
+            nodesRt.offsetMin = new Vector2(50f, 100f);
+            nodesRt.offsetMax = new Vector2(-50f, -90f);
+
+            // 4. 層級 3：MapOverlay_Bar（頂部標題＋底部懸停預告＋極簡單行色標圖例）
+            GameObject overlayBar = CreateUIObject("MapOverlay_Bar", scrollFrame.transform);
+            RectTransform ovRt = overlayBar.GetComponent<RectTransform>();
+            ovRt.anchorMin = Vector2.zero;
+            ovRt.anchorMax = Vector2.one;
+            ovRt.offsetMin = Vector2.zero;
+            ovRt.offsetMax = Vector2.zero;
+
+            // 頂部標題
+            CreateTMPText(
+                "MapScrollTitle_Text",
+                overlayBar.transform,
+                text: "第一區域：染墨前廳｜進度：第 1 / 10 步",
+                font: font,
+                fontSize: 28f,
+                color: new Color(0.98f, 0.86f, 0.52f, 1f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(1580f, 48f));
+            TMP_Text scrollTitleTmp = FindChildComponent<TMP_Text>(overlayBar.transform, "MapScrollTitle_Text");
+            if (scrollTitleTmp != null)
             {
-                GameObject pill = CreateUIObject($"MapStep_{i}", progressBar.transform);
-                RectTransform pillRt = pill.GetComponent<RectTransform>();
-                pillRt.sizeDelta = new Vector2(162f, 56f);
-
-                Image pillImg = pill.AddComponent<Image>();
-                pillImg.sprite = uiSprite;
-                pillImg.type = Image.Type.Sliced;
-                pillImg.color = new Color(0.16f, 0.18f, 0.24f, 0.92f);
-
-                GameObject txtObj = CreateUIObject("Text (TMP)", pill.transform);
-                RectTransform txtRt = txtObj.GetComponent<RectTransform>();
-                txtRt.anchorMin = Vector2.zero;
-                txtRt.anchorMax = Vector2.one;
-                txtRt.offsetMin = new Vector2(6f, 4f);
-                txtRt.offsetMax = new Vector2(-6f, -4f);
-
-                TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
-                tmp.text = $"{i + 1}";
-                if (font != null) tmp.font = font;
-                tmp.fontSize = 20f;
-                tmp.color = Color.white;
-                tmp.alignment = TextAlignmentOptions.Center;
-                tmp.fontStyle = FontStyles.Bold;
-                tmp.textWrappingMode = TextWrappingModes.NoWrap;
-                tmp.enableAutoSizing = true;
-                tmp.fontSizeMin = 14f;
-                tmp.fontSizeMax = 21f;
-                tmp.raycastTarget = false;
+                RectTransform rt = scrollTitleTmp.rectTransform;
+                rt.anchorMin = new Vector2(0.5f, 1f);
+                rt.anchorMax = new Vector2(0.5f, 1f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = new Vector2(0f, -38f);
+                scrollTitleTmp.textWrappingMode = TextWrappingModes.NoWrap;
+                scrollTitleTmp.enableAutoSizing = true;
+                scrollTitleTmp.fontSizeMin = 20f;
+                scrollTitleTmp.fontSizeMax = 30f;
             }
 
-            LayoutRebuilder.ForceRebuildLayoutImmediate(barRt);
+            // 底部懸停預告說明欄
+            CreateTMPText(
+                "MapHoverHint_Text",
+                overlayBar.transform,
+                text: "將游標移至任意節點預覽詳情，點擊金色高亮節點前進",
+                font: font,
+                fontSize: 19f,
+                color: new Color(0.92f, 0.93f, 0.96f, 0.95f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(1620f, 34f));
+            TMP_Text hoverHintTmp = FindChildComponent<TMP_Text>(overlayBar.transform, "MapHoverHint_Text");
+            if (hoverHintTmp != null)
+            {
+                RectTransform rt = hoverHintTmp.rectTransform;
+                rt.anchorMin = new Vector2(0.5f, 0f);
+                rt.anchorMax = new Vector2(0.5f, 0f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = new Vector2(0f, 64f);
+                hoverHintTmp.fontStyle = FontStyles.Normal;
+                hoverHintTmp.textWrappingMode = TextWrappingModes.NoWrap;
+                hoverHintTmp.overflowMode = TextOverflowModes.Ellipsis;
+                hoverHintTmp.enableAutoSizing = true;
+                hoverHintTmp.fontSizeMin = 15f;
+                hoverHintTmp.fontSizeMax = 20f;
+            }
+
+            // 底部極簡單行色標圖例
+            CreateTMPText(
+                "MapLegend_Text",
+                overlayBar.transform,
+                text: "<color=#E03B44>■ Boss 戰</color>   <color=#C45A52>■ 賭局</color>   <color=#B84AD4>■ 菁英</color>   <color=#F2C247>■ 商店</color>   <color=#E67338>■ 鐵匠鋪</color>   <color=#C03D8F>■ 祭壇</color>   <color=#3DC794>■ 綠洲</color>   <color=#758AEB>■ 未知事件</color>",
+                font: font,
+                fontSize: 17f,
+                color: new Color(0.84f, 0.86f, 0.90f, 0.92f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(1660f, 30f));
+            TMP_Text legendTmp = FindChildComponent<TMP_Text>(overlayBar.transform, "MapLegend_Text");
+            if (legendTmp != null)
+            {
+                RectTransform rt = legendTmp.rectTransform;
+                rt.anchorMin = new Vector2(0.5f, 0f);
+                rt.anchorMax = new Vector2(0.5f, 0f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = new Vector2(0f, 26f);
+                legendTmp.fontStyle = FontStyles.Normal;
+                legendTmp.textWrappingMode = TextWrappingModes.NoWrap;
+                legendTmp.enableAutoSizing = true;
+                legendTmp.fontSizeMin = 14f;
+                legendTmp.fontSizeMax = 18f;
+            }
+
+            // 5. 於 MapPanel 掛載並綁定 MapPathVisualController
+            MapPathVisualController pathCtrl = GetOrAddComponent<MapPathVisualController>(mapPanel);
+            SerializedObject pathSo = new SerializedObject(pathCtrl);
+            List<string> dummyWarnings = new List<string>();
+            SetObjRef(pathSo, "linesContainer", linesRt, dummyWarnings);
+            pathSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(pathCtrl);
         }
 
         private static void EnsureEventPanelButtonBar()
@@ -2353,6 +2747,515 @@ namespace HoldemRoguelike.EditorTools
             return ctrl;
         }
 
+        /// <summary>
+        /// 在主 Canvas 最上層建立全螢幕純黑 3 句短序章面板 ProloguePanel（預設隱藏）。
+        /// </summary>
+        private static PrologueController BuildOrRebuildProloguePanel(Transform canvasTransform)
+        {
+            if (canvasTransform == null) return null;
+
+            DestroyChildIfExists(canvasTransform, "ProloguePanel");
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            GameObject panelObj = CreateUIObject("ProloguePanel", canvasTransform);
+            RectTransform panelRt = panelObj.GetComponent<RectTransform>();
+            panelRt.anchorMin = Vector2.zero;
+            panelRt.anchorMax = Vector2.one;
+            panelRt.offsetMin = Vector2.zero;
+            panelRt.offsetMax = Vector2.zero;
+
+            Image blackBg = panelObj.AddComponent<Image>();
+            blackBg.color = new Color(0.01f, 0.01f, 0.02f, 1.0f);
+            blackBg.raycastTarget = true;
+
+            CanvasGroup panelCg = panelObj.AddComponent<CanvasGroup>();
+            panelCg.alpha = 0f;
+            panelCg.interactable = false;
+            panelCg.blocksRaycasts = false;
+
+            // 1. 全螢幕透明點擊推進層（底層，不攔截右上 [ 跳過 ]）
+            GameObject advObj = CreateUIObject("PrologueFullScreenAdvance_Btn", panelObj.transform);
+            RectTransform advRt = advObj.GetComponent<RectTransform>();
+            advRt.anchorMin = Vector2.zero;
+            advRt.anchorMax = Vector2.one;
+            advRt.offsetMin = Vector2.zero;
+            advRt.offsetMax = Vector2.zero;
+            Image advImg = advObj.AddComponent<Image>();
+            advImg.color = new Color(0f, 0f, 0f, 0f);
+            advImg.raycastTarget = true;
+            Button advBtn = advObj.AddComponent<Button>();
+            advBtn.transition = Selectable.Transition.None;
+            advBtn.targetGraphic = advImg;
+
+            // 2. 中央大字序章文字（36~40pt 暖白／淡金，附獨立 CanvasGroup 供逐句 0.35s 淡入）
+            CreateTMPText(
+                "PrologueBody_Text",
+                panelObj.transform,
+                text: "入座即押上命火。火滅前，無人能離席。",
+                font: font,
+                fontSize: 38f,
+                color: new Color(0.96f, 0.94f, 0.88f, 1f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: new Vector2(0f, 20f),
+                sizeDelta: new Vector2(1380f, 300f));
+            TMP_Text bodyTmp = FindChildComponent<TMP_Text>(panelObj.transform, "PrologueBody_Text");
+            CanvasGroup textCg = null;
+            if (bodyTmp != null)
+            {
+                bodyTmp.fontStyle = FontStyles.Normal;
+                bodyTmp.richText = true;
+                bodyTmp.enableAutoSizing = true;
+                bodyTmp.fontSizeMin = 30f;
+                bodyTmp.fontSizeMax = 40f;
+                bodyTmp.lineSpacing = 12f;
+                bodyTmp.raycastTarget = false;
+                textCg = bodyTmp.gameObject.AddComponent<CanvasGroup>();
+                textCg.alpha = 0f;
+            }
+
+            // 3. 底部淡灰小提示（18~20pt）
+            CreateTMPText(
+                "PrologueHint_Text",
+                panelObj.transform,
+                text: "點擊畫面任意處繼續",
+                font: font,
+                fontSize: 19f,
+                color: new Color(0.72f, 0.75f, 0.80f, 0.85f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(640f, 38f));
+            TMP_Text hintTmp = FindChildComponent<TMP_Text>(panelObj.transform, "PrologueHint_Text");
+            if (hintTmp != null)
+            {
+                RectTransform rt = hintTmp.rectTransform;
+                rt.anchorMin = new Vector2(0.5f, 0f);
+                rt.anchorMax = new Vector2(0.5f, 0f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.anchoredPosition = new Vector2(0f, 72f);
+                hintTmp.fontStyle = FontStyles.Normal;
+                hintTmp.raycastTarget = false;
+            }
+
+            // 4. 右上角獨立 [ 跳過 ] 按鈕（置於最上層，點擊直接結束序章）
+            CreateButton(
+                "SkipPrologue_Btn",
+                panelObj.transform,
+                label: "[ 跳過 ]",
+                font: font,
+                fontSize: 22f,
+                bgColor: new Color(0.16f, 0.18f, 0.24f, 0.88f),
+                btnSprite: uiSprite,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(148f, 50f));
+            Transform skipTrans = FindChildRecursive(panelObj.transform, "SkipPrologue_Btn");
+            if (skipTrans is RectTransform skipRt)
+            {
+                skipRt.anchorMin = new Vector2(1f, 1f);
+                skipRt.anchorMax = new Vector2(1f, 1f);
+                skipRt.pivot = new Vector2(1f, 1f);
+                skipRt.anchoredPosition = new Vector2(-42f, -36f);
+                skipTrans.SetAsLastSibling();
+            }
+
+            PrologueController ctrl = panelObj.AddComponent<PrologueController>();
+            SerializedObject ctrlSo = new SerializedObject(ctrl);
+            List<string> dummyWarnings = new List<string>();
+            SetObjRef(ctrlSo, "panelCanvasGroup", panelCg, dummyWarnings);
+            SetObjRef(ctrlSo, "textCanvasGroup", textCg, dummyWarnings);
+            SetObjRef(ctrlSo, "prologueBodyText", bodyTmp, dummyWarnings);
+            SetObjRef(ctrlSo, "continueHintText", hintTmp, dummyWarnings);
+            SetObjRef(ctrlSo, "fullScreenAdvanceButton", advBtn, dummyWarnings);
+            SetObjRef(ctrlSo, "skipButton", skipTrans != null ? skipTrans.GetComponent<Button>() : null, dummyWarnings);
+            ctrlSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(ctrl);
+
+            panelObj.transform.SetAsLastSibling();
+            panelObj.SetActive(false);
+            return ctrl;
+        }
+
+        /// <summary>
+        /// 建立 2 欄垂直捲動式成就殿堂面板 AchievementsPanel（支援滑鼠滾輪，20 張卡片 2×10，頂部標題與底部關閉鈕固定不重疊）。
+        /// </summary>
+        private static GameObject BuildOrRebuildAchievementsPanel(Transform canvasTransform)
+        {
+            if (canvasTransform == null) return null;
+
+            DestroyChildIfExists(canvasTransform, "AchievementsPanel");
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            GameObject overlay = CreateFullScreenOverlay("AchievementsPanel", canvasTransform, uiSprite);
+            GameObject card = CreatePopupCard("AchievementsCard", overlay.transform, new Vector2(1260f, 840f), uiSprite);
+
+            // 頂部固定標題列
+            CreateTMPText(
+                "AchievementsTitle_Text",
+                card.transform,
+                text: "【成就殿堂】",
+                font: font,
+                fontSize: 34f,
+                color: new Color(1.0f, 0.86f, 0.48f, 1f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: new Vector2(0f, 372f),
+                sizeDelta: new Vector2(900f, 48f));
+
+            CreateTMPText(
+                "AchievementsProgress_Text",
+                card.transform,
+                text: "已解鎖：0 / 20（公開 15｜隱藏 5）",
+                font: font,
+                fontSize: 21f,
+                color: new Color(0.70f, 0.84f, 0.94f, 1f),
+                alignment: TextAlignmentOptions.Center,
+                anchoredPos: new Vector2(0f, 326f),
+                sizeDelta: new Vector2(960f, 34f));
+
+            // 中央 ScrollRect（頂 +272、底 -224，與下方 CardBackSelector_Bar 留 17px 淨空）
+            GameObject scrollObj = CreateUIObject("AchievementsScrollView", card.transform);
+            RectTransform scrollRt = scrollObj.GetComponent<RectTransform>();
+            SetCenteredRect(scrollRt, new Vector2(0f, 24f), new Vector2(1180f, 496f));
+
+            Image scrollBg = scrollObj.AddComponent<Image>();
+            scrollBg.sprite = uiSprite;
+            scrollBg.type = Image.Type.Sliced;
+            scrollBg.color = new Color(0.05f, 0.06f, 0.09f, 0.92f);
+
+            ScrollRect sr = scrollObj.AddComponent<ScrollRect>();
+            sr.horizontal = false;
+            sr.vertical = true;
+            sr.movementType = ScrollRect.MovementType.Clamped;
+            sr.scrollSensitivity = 35f;
+
+            // Viewport + RectMask2D
+            GameObject viewportObj = CreateUIObject("Viewport", scrollObj.transform);
+            RectTransform vpRt = viewportObj.GetComponent<RectTransform>();
+            vpRt.anchorMin = Vector2.zero;
+            vpRt.anchorMax = Vector2.one;
+            vpRt.offsetMin = new Vector2(16f, 12f);
+            vpRt.offsetMax = new Vector2(-16f, -12f);
+            viewportObj.AddComponent<RectMask2D>();
+
+            // Content + 2 欄 GridLayoutGroup + ContentSizeFitter (Vertical = PreferredSize)
+            GameObject contentObj = CreateUIObject("AchievementsGrid_Content", viewportObj.transform);
+            RectTransform contentRt = contentObj.GetComponent<RectTransform>();
+            contentRt.anchorMin = new Vector2(0f, 1f);
+            contentRt.anchorMax = new Vector2(1f, 1f);
+            contentRt.pivot = new Vector2(0.5f, 1f);
+            contentRt.anchoredPosition = Vector2.zero;
+            contentRt.sizeDelta = Vector2.zero;
+
+            GridLayoutGroup grid = contentObj.AddComponent<GridLayoutGroup>();
+            grid.cellSize = new Vector2(548f, 108f);
+            grid.spacing = new Vector2(18f, 14f);
+            grid.padding = new RectOffset(8, 8, 8, 16);
+            grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            grid.constraintCount = 2;
+            grid.childAlignment = TextAnchor.UpperCenter;
+
+            ContentSizeFitter csf = contentObj.AddComponent<ContentSizeFitter>();
+            csf.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            // 成就卡片模板（預設隱藏）
+            GameObject tplObj = CreateUIObject("AchievementCardTemplate", contentObj.transform);
+            RectTransform tplRt = tplObj.GetComponent<RectTransform>();
+            tplRt.sizeDelta = new Vector2(548f, 108f);
+            Image tplBg = tplObj.AddComponent<Image>();
+            tplBg.sprite = uiSprite;
+            tplBg.type = Image.Type.Sliced;
+            tplBg.color = new Color(0.08f, 0.09f, 0.13f, 0.92f);
+            Outline tplOutline = tplObj.AddComponent<Outline>();
+            tplOutline.effectColor = new Color(0.32f, 0.36f, 0.44f, 0.80f);
+            tplOutline.effectDistance = new Vector2(2f, -2f);
+
+            CreateTMPText(
+                "AchTitle_Text",
+                tplObj.transform,
+                text: "成就名稱",
+                font: font,
+                fontSize: 22f,
+                color: new Color(1.0f, 0.88f, 0.48f, 1f),
+                alignment: TextAlignmentOptions.MidlineLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(390f, 34f));
+            TMP_Text achTitle = FindChildComponent<TMP_Text>(tplObj.transform, "AchTitle_Text");
+            if (achTitle != null)
+            {
+                RectTransform rt = achTitle.rectTransform;
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(16f, -10f);
+                achTitle.enableAutoSizing = true;
+                achTitle.fontSizeMin = 17f;
+                achTitle.fontSizeMax = 22f;
+                achTitle.textWrappingMode = TextWrappingModes.NoWrap;
+            }
+
+            CreateTMPText(
+                "AchStatus_Text",
+                tplObj.transform,
+                text: "未解鎖",
+                font: font,
+                fontSize: 17f,
+                color: new Color(0.60f, 0.64f, 0.70f, 1f),
+                alignment: TextAlignmentOptions.MidlineRight,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(120f, 30f));
+            TMP_Text achStatus = FindChildComponent<TMP_Text>(tplObj.transform, "AchStatus_Text");
+            if (achStatus != null)
+            {
+                RectTransform rt = achStatus.rectTransform;
+                rt.anchorMin = new Vector2(1f, 1f);
+                rt.anchorMax = new Vector2(1f, 1f);
+                rt.pivot = new Vector2(1f, 1f);
+                rt.anchoredPosition = new Vector2(-16f, -12f);
+                achStatus.textWrappingMode = TextWrappingModes.NoWrap;
+            }
+
+            CreateTMPText(
+                "AchDesc_Text",
+                tplObj.transform,
+                text: "成就說明",
+                font: font,
+                fontSize: 17f,
+                color: new Color(0.86f, 0.88f, 0.92f, 0.92f),
+                alignment: TextAlignmentOptions.TopLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: Vector2.zero);
+            TMP_Text achDesc = FindChildComponent<TMP_Text>(tplObj.transform, "AchDesc_Text");
+            if (achDesc != null)
+            {
+                RectTransform rt = achDesc.rectTransform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = new Vector2(16f, 8f);
+                rt.offsetMax = new Vector2(-16f, -46f);
+                achDesc.fontStyle = FontStyles.Normal;
+                achDesc.enableAutoSizing = true;
+                achDesc.fontSizeMin = 14f;
+                achDesc.fontSizeMax = 18f;
+                achDesc.textWrappingMode = TextWrappingModes.Normal;
+            }
+
+            tplObj.SetActive(false);
+
+            sr.viewport = vpRt;
+            sr.content = contentRt;
+
+            // 牌背主題切換列 CardBackSelector_Bar（置於 ScrollView 下方 -280，與上方留 17px、下方關閉鈕留 18px）
+            GameObject selectorBar = CreateUIObject("CardBackSelector_Bar", card.transform);
+            RectTransform selRt = selectorBar.GetComponent<RectTransform>();
+            SetCenteredRect(selRt, new Vector2(0f, -280f), new Vector2(1180f, 78f));
+
+            Image selBg = selectorBar.AddComponent<Image>();
+            selBg.sprite = uiSprite;
+            selBg.type = Image.Type.Sliced;
+            selBg.color = new Color(0.06f, 0.07f, 0.11f, 0.90f);
+            selBg.raycastTarget = false;
+
+            HorizontalLayoutGroup selHlg = selectorBar.AddComponent<HorizontalLayoutGroup>();
+            selHlg.padding = new RectOffset(18, 18, 6, 6);
+            selHlg.spacing = 16f;
+            selHlg.childAlignment = TextAnchor.MiddleCenter;
+            selHlg.childControlWidth = false;
+            selHlg.childControlHeight = false;
+            selHlg.childForceExpandWidth = false;
+            selHlg.childForceExpandHeight = false;
+
+            CreateTMPText(
+                "CardBackLabel_Text",
+                selectorBar.transform,
+                text: "牌背主題：",
+                font: font,
+                fontSize: 21f,
+                color: new Color(1.0f, 0.88f, 0.52f, 1f),
+                alignment: TextAlignmentOptions.MidlineRight,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(130f, 62f));
+
+            string[] styleDefaults = { "經典暗紅\n[使用中]", "銀紋暗卡\n[已鎖] 需 5/20", "染墨秘紋\n[已鎖] 需 10/20", "皇家敕令\n[已鎖] 需 20/20" };
+            for (int i = 0; i < 4; i++)
+            {
+                CreateButton(
+                    $"CardBack_Btn_{i}",
+                    selectorBar.transform,
+                    label: styleDefaults[i],
+                    font: font,
+                    fontSize: 19f,
+                    bgColor: new Color(0.16f, 0.17f, 0.22f, 0.95f),
+                    btnSprite: uiSprite,
+                    anchoredPos: Vector2.zero,
+                    sizeDelta: new Vector2(240f, 64f));
+
+                Transform bTrans = FindChildRecursive(selectorBar.transform, $"CardBack_Btn_{i}");
+                if (bTrans != null)
+                {
+                    Outline bOut = bTrans.gameObject.AddComponent<Outline>();
+                    bOut.effectColor = new Color(0.45f, 0.48f, 0.56f, 0.75f);
+                    bOut.effectDistance = new Vector2(2f, -2f);
+
+                    TMP_Text bTmp = bTrans.GetComponentInChildren<TMP_Text>(true);
+                    if (bTmp != null)
+                    {
+                        bTmp.enableAutoSizing = true;
+                        bTmp.fontSizeMin = 14f;
+                        bTmp.fontSizeMax = 20f;
+                    }
+                }
+            }
+
+            LayoutRebuilder.ForceRebuildLayoutImmediate(selRt);
+
+            // 底部固定關閉按鈕（與牌背切換列及捲動區完全分離）
+            CreateButton(
+                "CloseAchievements_Btn",
+                card.transform,
+                label: "[ 關閉 ]",
+                font: font,
+                fontSize: 24f,
+                bgColor: CancelBtnColor,
+                btnSprite: uiSprite,
+                anchoredPos: new Vector2(0f, -366f),
+                sizeDelta: new Vector2(260f, 58f));
+
+            overlay.transform.SetAsLastSibling();
+            overlay.SetActive(false);
+            return overlay;
+        }
+
+        /// <summary>
+        /// 建立右上角常駐監聽的成就解鎖彈出橫幅佇列 AchievementToast_Banner（主體常駐啟用，內卡預設隱藏於右側畫面外）。
+        /// </summary>
+        private static void BuildOrRebuildAchievementToastBanner(Transform canvasTransform)
+        {
+            if (canvasTransform == null) return;
+
+            DestroyChildIfExists(canvasTransform, "AchievementToast_Banner");
+
+            TMP_FontAsset font = LoadFontAsset();
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            GameObject hostObj = CreateUIObject("AchievementToast_Banner", canvasTransform);
+            RectTransform hostRt = hostObj.GetComponent<RectTransform>();
+            hostRt.anchorMin = Vector2.zero;
+            hostRt.anchorMax = Vector2.one;
+            hostRt.offsetMin = Vector2.zero;
+            hostRt.offsetMax = Vector2.zero;
+
+            GameObject cardObj = CreateUIObject("ToastCard", hostObj.transform);
+            RectTransform cardRt = cardObj.GetComponent<RectTransform>();
+            cardRt.anchorMin = new Vector2(1f, 1f);
+            cardRt.anchorMax = new Vector2(1f, 1f);
+            cardRt.pivot = new Vector2(1f, 1f);
+            cardRt.anchoredPosition = new Vector2(460f, -98f);
+            cardRt.sizeDelta = new Vector2(420f, 114f);
+
+            Image bg = cardObj.AddComponent<Image>();
+            bg.sprite = uiSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = new Color(0.11f, 0.09f, 0.06f, 0.96f);
+            bg.raycastTarget = false;
+
+            Outline outline = cardObj.AddComponent<Outline>();
+            outline.effectColor = new Color(0.98f, 0.80f, 0.34f, 0.96f);
+            outline.effectDistance = new Vector2(2.5f, -2.5f);
+
+            CanvasGroup cg = cardObj.AddComponent<CanvasGroup>();
+            cg.alpha = 0f;
+            cg.interactable = false;
+            cg.blocksRaycasts = false;
+
+            CreateTMPText(
+                "ToastHeader_Text",
+                cardObj.transform,
+                text: "★ 成就解鎖 ★",
+                font: font,
+                fontSize: 16f,
+                color: new Color(1.0f, 0.84f, 0.40f, 1f),
+                alignment: TextAlignmentOptions.MidlineLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(388f, 24f));
+            TMP_Text headerTmp = FindChildComponent<TMP_Text>(cardObj.transform, "ToastHeader_Text");
+            if (headerTmp != null)
+            {
+                RectTransform rt = headerTmp.rectTransform;
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(16f, -8f);
+            }
+
+            CreateTMPText(
+                "ToastTitle_Text",
+                cardObj.transform,
+                text: "破墨而出",
+                font: font,
+                fontSize: 22f,
+                color: Color.white,
+                alignment: TextAlignmentOptions.MidlineLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: new Vector2(388f, 32f));
+            TMP_Text titleTmp = FindChildComponent<TMP_Text>(cardObj.transform, "ToastTitle_Text");
+            if (titleTmp != null)
+            {
+                RectTransform rt = titleTmp.rectTransform;
+                rt.anchorMin = new Vector2(0f, 1f);
+                rt.anchorMax = new Vector2(0f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(16f, -32f);
+                titleTmp.enableAutoSizing = true;
+                titleTmp.fontSizeMin = 17f;
+                titleTmp.fontSizeMax = 23f;
+                titleTmp.textWrappingMode = TextWrappingModes.NoWrap;
+            }
+
+            CreateTMPText(
+                "ToastDesc_Text",
+                cardObj.transform,
+                text: "首次擊敗第 10 步完全體「墨」，通關染墨前廳。",
+                font: font,
+                fontSize: 15f,
+                color: new Color(0.86f, 0.88f, 0.92f, 0.95f),
+                alignment: TextAlignmentOptions.TopLeft,
+                anchoredPos: Vector2.zero,
+                sizeDelta: Vector2.zero);
+            TMP_Text descTmp = FindChildComponent<TMP_Text>(cardObj.transform, "ToastDesc_Text");
+            if (descTmp != null)
+            {
+                RectTransform rt = descTmp.rectTransform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = new Vector2(16f, 8f);
+                rt.offsetMax = new Vector2(-16f, -64f);
+                descTmp.fontStyle = FontStyles.Normal;
+                descTmp.enableAutoSizing = true;
+                descTmp.fontSizeMin = 13f;
+                descTmp.fontSizeMax = 16f;
+                descTmp.textWrappingMode = TextWrappingModes.Normal;
+            }
+
+            cardObj.SetActive(false);
+
+            AchievementToastController ctrl = hostObj.AddComponent<AchievementToastController>();
+            SerializedObject so = new SerializedObject(ctrl);
+            List<string> dummyWarnings = new List<string>();
+            SetObjRef(so, "toastCardRect", cardRt, dummyWarnings);
+            SetObjRef(so, "toastCanvasGroup", cg, dummyWarnings);
+            SetObjRef(so, "toastHeaderText", headerTmp, dummyWarnings);
+            SetObjRef(so, "toastTitleText", titleTmp, dummyWarnings);
+            SetObjRef(so, "toastDescText", descTmp, dummyWarnings);
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(ctrl);
+
+            hostObj.transform.SetAsLastSibling();
+            hostObj.SetActive(true);
+        }
+
         private static void WireBattlePresenter2D(
             BattlePresenter2D presenter,
             UIManager uiManager,
@@ -2389,11 +3292,23 @@ namespace HoldemRoguelike.EditorTools
 
         private static void WireUIManager(
             UIManager uiManager,
+            TMP_Text startMenuTitleText,
             TMP_Text betStakeText,
             BattleInspectorPanelController battleInspectorCtrl,
+            Button topBarLobbyBtn,
+            Button continueRunBtn,
+            TMP_Text startBtnLabelText,
             Button menuRulesBtn,
             Button menuItemsBtn,
+            Button menuAchievementsBtn,
+            Button quitBtn,
+            TMP_Text careerStatsTierTitleText,
+            Outline careerStatsBoxOutline,
             TMP_Text careerStatsBodyText,
+            PrologueController prologueCtrl,
+            GameObject confirmNewRunDialog,
+            Button returnToLobbyBtn,
+            GameObject achievementsPanel,
             Button rulesBtn,
             GameObject rulesPopup,
             GameObject suitPicker,
@@ -2414,6 +3329,7 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "playerHpText", FindComponentByName<TMP_Text>("PlayerHP_Text"), warnings);
             SetObjRef(so, "goldText", FindComponentByName<TMP_Text>("Gold_Text"), warnings);
             SetObjRef(so, "floorText", FindComponentByName<TMP_Text>("Floor_Text"), warnings);
+            SetObjRef(so, "topBarLobbyButton", topBarLobbyBtn, warnings);
 
             SetObjRef(so, "bossNameText", FindComponentByName<TMP_Text>("BossName_Text"), warnings);
             SetObjRef(so, "bossHpText", FindComponentByName<TMP_Text>("BossHP_Text"), warnings);
@@ -2431,9 +3347,52 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "handRankText", FindComponentByName<TMP_Text>("HandRank_Text"), warnings);
             SetObjRef(so, "battleInspectorPanel", battleInspectorCtrl, warnings);
 
+            SetObjRef(so, "startMenuTitleText", startMenuTitleText, warnings);
+            SetObjRef(so, "continueRunButton", continueRunBtn, warnings);
+            SetObjRef(so, "startButtonLabelText", startBtnLabelText, warnings);
             SetObjRef(so, "menuRulesButton", menuRulesBtn, warnings);
             SetObjRef(so, "menuItemsButton", menuItemsBtn, warnings);
+            SetObjRef(so, "menuAchievementsButton", menuAchievementsBtn, warnings);
+            SetObjRef(so, "quitButton", quitBtn, warnings);
+            SetObjRef(so, "careerStatsTierTitleText", careerStatsTierTitleText, warnings);
+            SetObjRef(so, "careerStatsBoxOutline", careerStatsBoxOutline, warnings);
             SetObjRef(so, "careerStatsBodyText", careerStatsBodyText, warnings);
+            SetObjRef(so, "prologueController", prologueCtrl, warnings);
+
+            SetObjRef(so, "confirmNewRunDialog", confirmNewRunDialog, warnings);
+            if (confirmNewRunDialog != null)
+            {
+                Transform cTrans = confirmNewRunDialog.transform;
+                SetObjRef(so, "confirmNewRunYesButton", FindChildComponent<Button>(cTrans, "ConfirmNewRunYes_Btn"), warnings);
+                SetObjRef(so, "confirmNewRunCancelButton", FindChildComponent<Button>(cTrans, "ConfirmNewRunCancel_Btn"), warnings);
+            }
+
+            SetObjRef(so, "achievementsPanel", achievementsPanel, warnings);
+            if (achievementsPanel != null)
+            {
+                Transform achTrans = achievementsPanel.transform;
+                SetObjRef(so, "achievementsProgressText", FindChildComponent<TMP_Text>(achTrans, "AchievementsProgress_Text"), warnings);
+                SetObjRef(so, "achievementsScrollRect", FindChildComponent<ScrollRect>(achTrans, "AchievementsScrollView"), warnings);
+                Transform gridTrans = FindChildRecursive(achTrans, "AchievementsGrid_Content");
+                SetObjRef(so, "achievementsGridContent", gridTrans, warnings);
+                Transform tplTrans = FindChildRecursive(achTrans, "AchievementCardTemplate");
+                SetObjRef(so, "achievementCardTemplate", tplTrans != null ? tplTrans.gameObject : null, warnings);
+                SetObjRef(so, "closeAchievementsButton", FindChildComponent<Button>(achTrans, "CloseAchievements_Btn"), warnings);
+
+                List<Button> cbBtns = new List<Button>(4);
+                List<TMP_Text> cbTexts = new List<TMP_Text>(4);
+                List<Outline> cbOutlines = new List<Outline>(4);
+                for (int i = 0; i < 4; i++)
+                {
+                    Button b = FindChildComponent<Button>(achTrans, $"CardBack_Btn_{i}");
+                    cbBtns.Add(b);
+                    cbTexts.Add(b != null ? b.GetComponentInChildren<TMP_Text>(true) : null);
+                    cbOutlines.Add(b != null ? b.GetComponent<Outline>() : null);
+                }
+                SetObjectArray(so, "cardBackButtons", cbBtns);
+                SetObjectArray(so, "cardBackButtonTexts", cbTexts);
+                SetObjectArray(so, "cardBackButtonOutlines", cbOutlines);
+            }
 
             SetObjRef(so, "rulesButton", rulesBtn, warnings);
             SetObjRef(so, "rulesPopupPanel", rulesPopup, warnings);
@@ -2499,6 +3458,7 @@ namespace HoldemRoguelike.EditorTools
             }
 
             SetObjRef(so, "resultTitleText", FindComponentByName<TMP_Text>("ResultTitle_Text"), warnings);
+            SetObjRef(so, "returnToLobbyButton", returnToLobbyBtn, warnings);
 
             so.ApplyModifiedProperties();
             EditorUtility.SetDirty(uiManager);
@@ -2798,6 +3758,7 @@ namespace HoldemRoguelike.EditorTools
             LocationManager locationManager,
             UIManager uiManager,
             Button startBtn,
+            Button playAgainBtn,
             List<string> warnings)
         {
             SerializedObject so = new SerializedObject(mapGenerator);
@@ -2806,39 +3767,96 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "locationManager", locationManager, warnings);
             SetObjRef(so, "uiManager", uiManager, warnings);
 
+            GameObject mapPanel = FindSceneObjectByName("MapPanel");
+            if (mapPanel != null)
+            {
+                Transform mpTrans = mapPanel.transform;
+                Transform nodesTrans = FindChildRecursive(mpTrans, "MapNodes_Container");
+                SetObjRef(so, "mapNodesContainer", nodesTrans as RectTransform, warnings);
+                SetObjRef(so, "mapPathVisualController", mapPanel.GetComponent<MapPathVisualController>(), warnings);
+                SetObjRef(so, "mapTitleText", FindChildComponent<TMP_Text>(mpTrans, "MapScrollTitle_Text"), warnings);
+                SetObjRef(so, "mapHoverHintText", FindChildComponent<TMP_Text>(mpTrans, "MapHoverHint_Text"), warnings);
+            }
+            else
+            {
+                warnings.Add("MapGenerator: 找不到 MapPanel");
+            }
+
             GameObject floorColumns = FindSceneObjectByName("FloorColumns_Row");
-            SetObjRef(so, "floorColumnsRow", floorColumns != null ? floorColumns.transform : null, warnings);
+            if (floorColumns != null)
+            {
+                SerializedProperty floorProp = so.FindProperty("floorColumnsRow");
+                if (floorProp != null) floorProp.objectReferenceValue = floorColumns.transform;
+            }
 
             GameObject mapNodePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(MapNodePrefabPath);
             SetObjRef(so, "mapNodeBtnPrefab", mapNodePrefab, warnings);
 
-            SetObjRef(so, "mapTitleText", FindComponentByName<TMP_Text>("MapTitle_Text"), warnings);
-
-            GameObject mapProgressBar = FindSceneObjectByName("MapProgress_Bar");
-            SetObjRef(so, "mapProgressBarRoot", mapProgressBar, warnings);
-            if (mapProgressBar != null)
-            {
-                List<Image> stepBgs = new List<Image>(10);
-                List<TMP_Text> stepTexts = new List<TMP_Text>(10);
-                for (int i = 0; i < 10; i++)
-                {
-                    Transform stepTrans = FindChildRecursive(mapProgressBar.transform, $"MapStep_{i}");
-                    stepBgs.Add(stepTrans != null ? stepTrans.GetComponent<Image>() : null);
-                    stepTexts.Add(stepTrans != null ? stepTrans.GetComponentInChildren<TMP_Text>(true) : null);
-                }
-                SetObjectArray(so, "progressStepBgs", stepBgs);
-                SetObjectArray(so, "progressStepTexts", stepTexts);
-            }
+            // 清除舊版進度條參照（改由染墨卷軸連線路徑圖呈現）
+            SerializedProperty progRootProp = so.FindProperty("mapProgressBarRoot");
+            if (progRootProp != null) progRootProp.objectReferenceValue = null;
 
             // 主選單精簡為單一「坐上牌桌」開始鈕（Start_Btn），清空舊版多餘開始鈕陣列
             SetObjRef(so, "startGameButton", startBtn, warnings);
             SetObjectArray(so, "additionalStartButtons", new List<Button>());
 
-            // 結算重玩鈕
-            SetObjRef(so, "restartButton", FindComponentByName<Button>("Restart_Btn"), warnings);
+            // 結算重玩鈕（對稱雙按鈕列左側 PlayAgain_Btn，相容回退 Restart_Btn）
+            Button resolvedRestartBtn = playAgainBtn != null ? playAgainBtn : FindComponentByName<Button>("Restart_Btn");
+            SetObjRef(so, "restartButton", resolvedRestartBtn, warnings);
 
             so.ApplyModifiedProperties();
             EditorUtility.SetDirty(mapGenerator);
+        }
+
+        private static TMP_Text BuildOrRebuildDemoToastText(Transform canvasTrans)
+        {
+            if (canvasTrans == null) return null;
+
+            TMP_FontAsset font = LoadFontAsset();
+            DestroyChildIfExists(canvasTrans, "DemoToast_Text");
+
+            GameObject go = CreateUIObject("DemoToast_Text", canvasTrans);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(1f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.anchoredPosition = new Vector2(-28f, 22f);
+            rt.sizeDelta = new Vector2(680f, 34f);
+
+            TextMeshProUGUI tmp = go.AddComponent<TextMeshProUGUI>();
+            tmp.text = string.Empty;
+            if (font != null) tmp.font = font;
+            tmp.fontSize = 17f;
+            tmp.enableAutoSizing = true;
+            tmp.fontSizeMin = 14f;
+            tmp.fontSizeMax = 18f;
+            tmp.color = new Color(0.92f, 0.84f, 0.62f, 0f);
+            tmp.alignment = TextAlignmentOptions.MidlineRight;
+            tmp.fontStyle = FontStyles.Normal;
+            tmp.textWrappingMode = TextWrappingModes.NoWrap;
+            tmp.raycastTarget = false;
+
+            go.transform.SetAsLastSibling();
+            return tmp;
+        }
+
+        private static void WirePresentationHotkeyController(
+            PresentationHotkeyController hotkeyController,
+            GameManager gameManager,
+            UIManager uiManager,
+            MapGenerator mapGenerator,
+            TMP_Text demoToastText,
+            List<string> warnings)
+        {
+            SerializedObject so = new SerializedObject(hotkeyController);
+
+            SetObjRef(so, "gameManager", gameManager, warnings);
+            SetObjRef(so, "uiManager", uiManager, warnings);
+            SetObjRef(so, "mapGenerator", mapGenerator, warnings);
+            SetObjRef(so, "demoToastText", demoToastText, warnings);
+
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(hotkeyController);
         }
 
         #region Helpers

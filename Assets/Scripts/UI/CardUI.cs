@@ -41,8 +41,12 @@ public class CardUI : MonoBehaviour, ICardView
     private RectTransform rectTransform;
     private Image cardBgImage;
     private Image backOverlayImage;
+    private Image backInnerBorderImage;
+    private Outline backInnerBorderOutline;
+    private TMP_Text backEmblemText;
     private Color defaultCardBgColor = Color.white;
-    private Color defaultBackOverlayColor = new Color(0.28f, 0.52f, 0f, 1f);
+    private Color defaultBackOverlayColor = new Color(0.227f, 0.078f, 0.098f, 1f);
+    private CardBackStyle appliedCardBackStyle = CardBackStyle.ClassicCrimson;
     private bool colorsCached;
     private bool isSelected;
     private float appliedOffsetY;
@@ -62,11 +66,120 @@ public class CardUI : MonoBehaviour, ICardView
         }
     }
 
+    private void OnEnable()
+    {
+        AchievementManager.OnCardBackChanged += ApplyCardBackStyle;
+        ApplyCardBackStyle(AchievementManager.GetSelectedCardBack());
+    }
+
+    private void OnDisable()
+    {
+        AchievementManager.OnCardBackChanged -= ApplyCardBackStyle;
+    }
+
     private void OnDestroy()
     {
         if (cardButton != null)
         {
             cardButton.onClick.RemoveListener(HandleCardClicked);
+        }
+    }
+
+    /// <summary>
+    /// 套用指定牌背主題（僅影響 cardBackOverlay 層，不破壞沾墨、封蠟與追視外框層級）。
+    /// </summary>
+    public void ApplyCardBackStyle(CardBackStyle style)
+    {
+        CacheComponents();
+        appliedCardBackStyle = style;
+        CardBackPalette palette = AchievementManager.GetCardBackVisualPalette(style);
+        defaultBackOverlayColor = palette.BaseColor;
+
+        if (backOverlayImage != null)
+        {
+            backOverlayImage.color = palette.BaseColor;
+        }
+
+        if (cardBackOverlay != null)
+        {
+            EnsureCardBackDecorations();
+
+            if (backInnerBorderImage != null)
+            {
+                backInnerBorderImage.color = new Color(palette.BaseColor.r, palette.BaseColor.g, palette.BaseColor.b, 0.05f);
+            }
+
+            if (backInnerBorderOutline != null)
+            {
+                backInnerBorderOutline.effectColor = palette.BorderColor;
+            }
+
+            if (backEmblemText != null)
+            {
+                bool hasEmblem = !string.IsNullOrEmpty(palette.EmblemText);
+                backEmblemText.gameObject.SetActive(hasEmblem);
+                if (hasEmblem)
+                {
+                    backEmblemText.text = palette.EmblemText;
+                    backEmblemText.color = palette.AccentColor;
+                }
+            }
+        }
+    }
+
+    private void EnsureCardBackDecorations()
+    {
+        if (cardBackOverlay == null) return;
+
+        Transform borderTrans = cardBackOverlay.transform.Find("CardBack_InnerBorder");
+        if (borderTrans == null)
+        {
+            GameObject borderObj = new GameObject("CardBack_InnerBorder", typeof(RectTransform));
+            borderObj.layer = cardBackOverlay.layer;
+            borderObj.transform.SetParent(cardBackOverlay.transform, false);
+
+            RectTransform rt = borderObj.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(8f, 8f);
+            rt.offsetMax = new Vector2(-8f, -8f);
+
+            backInnerBorderImage = borderObj.AddComponent<Image>();
+            backInnerBorderImage.raycastTarget = false;
+
+            backInnerBorderOutline = borderObj.AddComponent<Outline>();
+            backInnerBorderOutline.effectDistance = new Vector2(2f, -2f);
+        }
+        else
+        {
+            backInnerBorderImage = borderTrans.GetComponent<Image>();
+            backInnerBorderOutline = borderTrans.GetComponent<Outline>();
+        }
+
+        Transform emblemTrans = cardBackOverlay.transform.Find("CardBack_Emblem");
+        if (emblemTrans == null)
+        {
+            GameObject emblemObj = new GameObject("CardBack_Emblem", typeof(RectTransform));
+            emblemObj.layer = cardBackOverlay.layer;
+            emblemObj.transform.SetParent(cardBackOverlay.transform, false);
+
+            RectTransform rt = emblemObj.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(10f, 10f);
+            rt.offsetMax = new Vector2(-10f, -10f);
+
+            TextMeshProUGUI tmp = emblemObj.AddComponent<TextMeshProUGUI>();
+            if (rankText != null && rankText.font != null) tmp.font = rankText.font;
+            tmp.fontSize = 44f;
+            tmp.fontStyle = FontStyles.Bold;
+            tmp.alignment = TextAlignmentOptions.Center;
+            tmp.raycastTarget = false;
+            backEmblemText = tmp;
+        }
+        else
+        {
+            backEmblemText = emblemTrans.GetComponent<TMP_Text>();
         }
     }
 
@@ -117,6 +230,7 @@ public class CardUI : MonoBehaviour, ICardView
         IsRemoved = false;
 
         SetSelected(false);
+        ApplyCardBackStyle(AchievementManager.GetSelectedCardBack());
         RefreshVisuals();
     }
 

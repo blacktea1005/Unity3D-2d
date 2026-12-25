@@ -110,8 +110,13 @@
 
 ## 5. 第一區域「染墨前廳」10 步分支地圖與五大節點
 
-### 5.1 正式 10 步路線（`MapGenerator.useShortMvpMap = false`）
-- `TopBar_HUD` 顯示 **`染墨前廳｜第 X / 10 步`**；`MapPanel` 底部顯示 10 步進度總覽列（已完成／目前／未來菁英與 Boss）。主選單點「坐上牌桌」直接進第 1 步。
+### 5.1 正式 10 步路線（`MapGenerator.useShortMvpMap = false`）與染墨卷軸連線路徑圖
+- `TopBar_HUD` 顯示 **`染墨前廳｜第 X / 10 步`**。
+- **`MapPanel` 染墨卷軸連線路徑圖**：中央配置 `1740 × 780` 半透明暗墨卷軸框 `MapScroll_Frame`（細暗金外框，未來可直接疊於 3D 牌桌上方），內含三層（`MapLines_Container` 連線底層 → `MapNodes_Container` 節點層 → `MapOverlay_Bar` 頂部進度標題／底部懸停預告／色標圖例）。
+  - **有機錯位**：每局開新局產生固定 `runLayoutSeed`，對非首尾節點套用 X `±10px`、Y `±14px` 微錯位，返回地圖時位置穩定不亂跳。
+  - **四態連線（`MapPathVisualController`）**：已走過實際路徑（5px 亮金實線）、下一步可選分岔（3.5px 暖白虛線）、未來未到路徑（2.5px 淡灰虛線 `alpha 0.32`）、已錯過支線（2px 暗灰線 `alpha 0.12`），線段自動避開節點半徑且 `raycastTarget = false`。
+  - **四態節點（`MapNodeVisual`）**：Boss 節點（第 1/5/10 步）放大 `1.28x`；可點擊節點呼吸縮放（`1.00~1.07`）＋懸停 `1.12x` 並於底部顯示詳情預告；已通關節點顯示朱印通關標記；已錯過節點壓暗 `0.35`；未來節點 `0.68` 並保留類型色標。
+- **開局流程（短序章 → 先覽地圖 → 手動進第 1 戰）**：點擊主選單「坐上牌桌」先初始化新局資料；若尚未看過序章（`PlayerPrefs` 鍵值 `BTS_PrologueSeen` 為 `0`，或勾選 `alwaysPlayPrologue`），先播放 3 句全螢幕純黑短序章 `ProloguePanel`（`PrologueController` 管理 0.35s 淡入、0.2s 防誤觸、全螢幕點擊／Space／Return 推進與右上 `[ 跳過 ]`，Editor 提供 `Tools -> Holdem UI -> Reset Prologue Seen Flag` 重置）；序章結束（或已看過）即開啟 10 步染墨卷軸地圖，由玩家親手點擊呼吸發光的第 1 步（墨・初遇）才正式開戰。
 
 | 步數 | 節點類型與選項 |
 | :---: | :--- |
@@ -158,3 +163,57 @@
 | 6 | **鴉片煙霧與幻覺** | 啟動【靈視】＋【致幻】 | 屏息穿過，回復 `2 HP` |
 | 7 | **鏽蝕的斷頭台** | 牌庫盲抽 1 張：`≥ J` 得 `10 金`＋隨機強化 1 件道具（無可強化改 `+4 金`）；`≤ 10` 扣 `3 HP`（歸零進結算） | 安全拿走桌邊零錢，`+3 金` |
 | 8 | **默哀的無名墓碑** | 免費獲得 1 件隨機通用道具（滿包走溢出框）＋ 下場敵方血量 `+2 HP` | 整理供品回復 `2 HP`（滿血改獲 `4 金`） |
+
+---
+
+## 7. 20 項成就系統（`AchievementManager`：15 公開 ＋ 5 隱藏）
+- **儲存與顯示**：使用 `PlayerPrefs`（統一前綴 `BTS_Ach_`），支援 `ResetAll()` 與 Editor 選單 `Tools -> Holdem UI -> Reset Achievements`；隱藏成就未解鎖前統一顯示 `？？？` 與 `隱藏成就：等待發掘`。
+- **UI 與解鎖佇列**：主選單 `成就殿堂` 開啟 2 欄捲動式 `AchievementsPanel`（`ScrollRect` 垂直捲動、`scrollSensitivity = 35`、`movementType = Clamped`、`RectMask2D` ＋ 2 欄 `GridLayoutGroup` ＋ `ContentSizeFitter`，開啟自動歸頂）；右上角 `AchievementToast_Banner`（`AchievementToastController`）以佇列依序滑出顯示同時觸發的多項成就。
+
+| # | 成就 ID | 標題 | 類型 | 達成條件 |
+| :-: | :--- | :--- | :---: | :--- |
+| 1 | `clear_area1` | 破墨而出 | 公開 | 首次擊敗第 10 步完全體「墨」，通關染墨前廳。 |
+| 2 | `royal_quads` | 天選牌型 | 公開 | 在開牌對決中打出「四條」或「同花順（含皇家同花順）」並獲勝。 |
+| 3 | `raise_finisher` | 豪賭收官 | 公開 | 在「加注」狀態下打出致勝一擊，擊倒任一階段的「墨」。 |
+| 4 | `one_hp_clutch` | 一息尚存 | 公開 | 在自身命火僅剩 1 HP 的狀態下贏得一場戰鬥。 |
+| 5 | `master_cheater` | 老千本色 | 公開 | 單場戰鬥內使用至少 3 次道具並贏得該場對決。 |
+| 6 | `full_hp_clear` | 滿火離席 | 公開 | 在自身命火維持滿血的狀態下，擊敗第 10 步完全體「墨」通關。 |
+| 7 | `heavy_hitter` | 一擊摧火 | 公開 | 單手開牌對敵方造成 6 HP 以上傷害。 |
+| 8 | `blind_gamble` | 盲目豪賭 | 公開 | 在玩家手牌與公牌中仍有至少 2 張沾墨牌未擦拭時直接開牌並獲勝。 |
+| 9 | `flawless_bout` | 滴墨不沾 | 公開 | 單場戰鬥全程未損失任何命火並贏得勝利。 |
+| 10 | `win_streak_3` | 連戰皆捷 | 公開 | 單場戰鬥內連續 3 手開牌獲勝（中途未落敗、平手或棄牌）。 |
+| 11 | `tactical_fold` | 留火待燃 | 公開 | 單場戰鬥中曾「棄牌」止損，但最終仍贏得該場對決。 |
+| 12 | `short_wheel` | 短牌捷徑 | 公開 | 在開牌對決中以短牌專屬最小順子 A-6-7-8-9 獲勝（`HandEvaluator.IsShortDeckWheel`）。 |
+| 13 | `slim_deck` | 極簡千術 | 公開 | 將個人手牌堆精簡至 24 張以下並贏得一場戰鬥。 |
+| 14 | `stamp_collector` | 秘紋加身 | 公開 | 單局內使個人手牌堆累積至少 8 張附帶烙印的牌。 |
+| 15 | `high_roller_shop` | 黑市金主 | 公開 | 在單次地點停留中，於同一設施連續花錢續用至少 2 次（合計使用 3 次以上）。 |
+| 16 | `keep_ink_cloth` | 殘墨不棄 | 隱藏 | 攜帶「墨的擦拭布」一路未曾丟棄，並擊敗第 10 步完全體「墨」。 |
+| 17 | `royal_flush` | 皇家敕令 | 隱藏 | 在開牌對決中湊出同花色的 10-J-Q-K-A（`HandEvaluator.IsRoyalFlush`，排除 A-6-7-8-9）。 |
+| 18 | `barehanded_ink` | 素手破墨 | 隱藏 | 單場 Boss 戰完全不使用任何道具，正面擊敗任一階段的「墨」。 |
+| 19 | `high_card_win` | 空手入白刃 | 隱藏 | 僅憑「高牌」在開牌對決中正面擊敗對手。 |
+| 20 | `untouchable_clear` | 燈火長明 | 隱藏 | 整局從第 1 步到第 10 步全程未承受任何戰鬥扣血，通關染墨前廳。 |
+
+### 7.1 成就階梯稱號、4 款牌背主題與 100% 破牆台詞
+- **階梯稱號與主選單視覺進化**（`CareerStats_Box` 外框同步變色）：
+  - `0～4`（0%）：`初入前廳`（原暗金灰框）→ 預設解鎖 **`ClassicCrimson`（經典暗紅）**
+  - `5～9`（25%）：`前廳常客`（冷暗銀 `#B8C4D4`）→ 解鎖 **`SilverVeil`（銀紋暗卡，紋章 `◆`）**
+  - `10～19`（50%）：`改則老千`（鎏金色 `#D4A857`）→ 解鎖 **`InkArcana`（染墨秘紋，紋章 `墨`）**
+  - `20`（100%）：`★ 稱號：莊家之上 ★`（皇家金 `#F5D276`、主選單《開牌之前》大標切為皇家燙金）→ 解鎖 **`RoyalDecree`（皇家敕令，紋章 `敕`）**，且第 1 步踏入「墨・初遇」時優先播放 100% 全成就專屬破牆台詞（不受 `BossIntroSeen` 限制）。
+- **牌背切換與 3D 共用**：以 `BTS_SelectedCardBack` 保存選用樣式，透過 `AchievementManager.OnCardBackChanged` 即時同步至 `CardUI`（未來階段 6 `Card3D` 共用同一 `CardBackStyle` 列舉與色盤）；於 `AchievementsPanel` 下方 `CardBackSelector_Bar` 切換。
+- **Editor Debug 測試選單**：`Tools -> Holdem UI -> Debug Achievements -> Unlock 25% / 50% / 100% / Reset All Achievements & Card Back`（支援 Play Mode 即時刷新 UI）。
+
+### 7.2 打包展示與快捷鍵（`PresentationHotkeyController`）
+- **主選單「離開遊戲」鈕（`Quit_Btn`）**：位於 `StartMenuPanel` 主按鈕群最下方（`y = -330`，深暗紅灰細框區隔）；Editor 模式下停止播放，獨立執行檔呼叫 `Application.Quit()`。
+- **常駐熱鍵與新舊 Input System 雙相容**（右下角 `DemoToast_Text` 顯示 1.5 秒淡出微提示、`raycastTarget = false`）：
+  - **`F11`（始終啟用）**：無邊框全螢幕（`FullScreenMode.FullScreenWindow`）與視窗模式（`1280x720`）切換。
+  - **`F8`（受 `enableDemoHotkeys` 控制）**：戰鬥中補滿玩家命火、`+15 金` 並將敵方壓至 `1 HP`；地圖／地點中補滿命火並 `+20 金`。
+  - **`F9`（受 `enableDemoHotkeys` 控制）**：安全收尾目前戰鬥／地點／彈窗與演出協程（若在主選單則初始化新局並跳過序章），補滿命火、`+20 金` 並安全補入「墨的擦拭布」，將第 1～9 步設為已通過並開啟地圖聚焦第 10 步終戰「墨」。
+  - **`F10`（受 `enableDemoHotkeys` 控制）**：透過 `AchievementManager.DebugSetUnlockedCountForDemo` 靜默循環切換成就里程碑（`0 -> 5 (25%) -> 10 (50%) -> 20 (100%) -> 0`），不轟炸 Toast 通知並即時刷新主選單稱號、大標題燙金與成就／牌背面板。
+  - **`Esc`（始終啟用）**：智慧分層快捷鍵——優先關閉開新局確認窗或大廳彈窗（成就殿堂／規則圖鑑）；次之於主選單有暫停牌局時直接恢復牌局；否則於局內呼叫 `PauseRunToLobby()`（受 `CanPauseToLobby()` 防呆保護）。
+
+### 7.3 棄牌亮牌檢視、結算雙鈕與局內記憶體暫停（方案 B）
+- **棄牌亮牌檢視（`GameManager.revealAllCardsOnFold = true`）**：玩家棄牌止損且仍存活時，鎖定操作並翻開敵方底牌與未公開公牌（暫時清墨遮罩），以 `HandEvaluator` 計算對手實際牌型並於大字結算橫幅顯示 `已棄牌止損（-1 HP）` 與 `對手實為：{牌型}`（點擊任意處關閉後進下一手）；純供檢視，絕不觸發開牌勝負傷害、開牌烙印或開牌限定成就。關閉該開關則維持快速棄牌。
+- **結算畫面雙按鈕（`ResultPanel`）**：勝利與失敗畫面底部皆對稱並排 `[ 再來一局 ]`（`PlayAgain_Btn`）與 `[ 返回大廳 ]`（`ReturnToLobby_Btn`）。點擊返回大廳執行 `ReturnToLobby()`，安全停止所有協程、清空 `HasActiveRun` / `HasPausedRun`、關閉所有局內面板並切回主選單即時刷新 `CareerStats_Box`。
+- **局內記憶體暫停與繼續牌局（方案 B）**：
+  - `TopBar_HUD` 右側新增 `TopBarLobby_Btn`（`返回大廳`），點擊或按 `Esc` 經 `CanPauseToLobby()` 確認非演出／對話／結算／選牌／溢出期間後，快照隱藏所有局內面板（不清空任何局內資料）並切回主選單。
+  - 暫停期間主選單最上方顯示暖金框 `[ 繼續牌局 ]`（`ContinueRun_Btn`），原開始鈕文字切換為 `開啟新局`（點擊先彈出 `ConfirmNewRun_Dialog` 防止誤覆蓋進度）；恢復牌局時自動同步玩家在大廳剛切換的最新牌背主題。

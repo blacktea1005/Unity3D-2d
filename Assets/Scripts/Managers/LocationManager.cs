@@ -93,9 +93,12 @@ public class LocationManager : MonoBehaviour
     private int sellPageIndex;
     private int shopRefreshCountThisVisit;
 
-    // 鐵匠狀態（不限單次造訪次數，改依整局累計次數遞增計價）
+    // 鐵匠狀態（不限單次造訪次數，改依整局累計次數遞增計價；單趟次數供「黑市金主」成就判定）
     private readonly List<int> blacksmithSlotInventoryIndices = new List<int>(5);
     private int blacksmithPageIndex;
+    private int blacksmithUpgradeUsesThisVisit;
+    private int blacksmithTrimUsesThisVisit;
+    private int blacksmithEnchantUsesThisVisit;
 
     // 綠洲／祭壇同趟續用狀態
     private bool oasisUsedFreeHeal;
@@ -468,6 +471,10 @@ public class LocationManager : MonoBehaviour
 
         gm.ModifyGold(-cost);
         shopRefreshCountThisVisit++;
+        if (shopRefreshCountThisVisit >= 3)
+        {
+            AchievementManager.Unlock("high_roller_shop");
+        }
         RollTieredShopStock();
         RefreshShopUI();
     }
@@ -707,6 +714,9 @@ public class LocationManager : MonoBehaviour
     private void OpenBlacksmith()
     {
         blacksmithPageIndex = 0;
+        blacksmithUpgradeUsesThisVisit = 0;
+        blacksmithTrimUsesThisVisit = 0;
+        blacksmithEnchantUsesThisVisit = 0;
         GetUIManager()?.ShowShop();
         RefreshBlacksmithUI();
     }
@@ -912,6 +922,8 @@ public class LocationManager : MonoBehaviour
                 if (indices != null && indices.Count == targetTrimCount && gm.TryRemoveCardsFromMasterDeck(indices) > 0)
                 {
                     gm.ModifyGold(-cost);
+                    blacksmithTrimUsesThisVisit++;
+                    if (blacksmithTrimUsesThisVisit >= 3) AchievementManager.Unlock("high_roller_shop");
                     RefreshBlacksmithUI();
                 }
             },
@@ -971,6 +983,8 @@ public class LocationManager : MonoBehaviour
                         if (gm.TryEnchantRankInMasterDeck(targetRank, pickedEnch) > 0)
                         {
                             gm.ModifyGold(-cost);
+                            blacksmithEnchantUsesThisVisit++;
+                            if (blacksmithEnchantUsesThisVisit >= 3) AchievementManager.Unlock("high_roller_shop");
                             RefreshBlacksmithUI();
                         }
                     },
@@ -1062,6 +1076,8 @@ public class LocationManager : MonoBehaviour
                 }
 
                 gm.IncrementBlacksmithUpgradeCount();
+                blacksmithUpgradeUsesThisVisit++;
+                if (blacksmithUpgradeUsesThisVisit >= 3) AchievementManager.Unlock("high_roller_shop");
                 RefreshBlacksmithUI();
             }
         }
@@ -1160,6 +1176,7 @@ public class LocationManager : MonoBehaviour
 
         gm.ModifyGold(-cost);
         altarRerollCount++;
+        if (altarRerollCount >= 3) AchievementManager.Unlock("high_roller_shop");
         RollAltarContract(gm, avoidPrevious: true);
         RefreshAltarUI(gm);
     }
@@ -1243,6 +1260,7 @@ public class LocationManager : MonoBehaviour
         {
             if (altarContractSigned) return;
             altarContractSigned = true;
+            if (altarRerollCount >= 2) AchievementManager.Unlock("high_roller_shop");
             ApplyAltarContract(gm);
             if (optionRerollButton != null)
             {
@@ -1266,6 +1284,7 @@ public class LocationManager : MonoBehaviour
                 if (!gm.CanAfford(paidCost)) return;
                 gm.ModifyGold(-paidCost);
                 oasisPaidHealCount++;
+                if (oasisPaidHealCount >= 2) AchievementManager.Unlock("high_roller_shop");
                 gm.ModifyPlayerHP(+oasisPaidHealAmount);
                 RefreshOasisUI(gm);
             }

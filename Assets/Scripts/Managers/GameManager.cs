@@ -123,6 +123,7 @@ public class GameManager : MonoBehaviour
     [SerializeField] private int bossClearGoldReward = 8;
     [SerializeField] private float abilityResolveDelay = 1.1f;
     [SerializeField] private float showdownResultDelay = 2.2f;
+    [SerializeField] private bool revealAllCardsOnFold = true;
 
     // 玩家局內狀態（含 36 張永久專屬手牌庫與鐵匠累計次數）
     public const int MinMasterDeckSize = 10;
@@ -157,6 +158,10 @@ public class GameManager : MonoBehaviour
     private int currentStepIndex = 1;
     private int totalStepsInArea = 10;
     private bool tookDamageThisBattle;
+    private bool tookBattleDamageThisRun;
+    private int itemsUsedThisBattle;
+    private int consecutiveShowdownWinsThisBattle;
+    private bool foldedThisBattle;
     private bool brokeMaxDamageRecordThisRun;
     private int activeBattleTempBlankCards;
     private readonly bool[] playerHandInked = new bool[2];
@@ -179,6 +184,12 @@ public class GameManager : MonoBehaviour
     // 側邊固定情報面板目前懸停目標
     private InspectTargetKind hoveredInspectKind = InspectTargetKind.None;
     private int hoveredInspectIndex = -1;
+
+    // 方案 B：局內記憶體暫停／恢復狀態
+    public bool HasActiveRun { get; private set; }
+    public bool HasPausedRun { get; private set; }
+    private readonly List<GameObject> pausedVisiblePanels = new List<GameObject>(6);
+    public static event Action<string> OnCornerFeedbackRequested;
 
     public bool IsPresenting => isPresenting;
 
@@ -638,6 +649,8 @@ public class GameManager : MonoBehaviour
     public void StartNewRun()
     {
         StopBattleRoutineIfRunning();
+        ClearPausedRunState();
+        HasActiveRun = true;
 
         maxPlayerHP = defaultMaxPlayerHP;
         playerHP = maxPlayerHP;
@@ -662,14 +675,14 @@ public class GameManager : MonoBehaviour
         nextBattleTempBlankCards = 0;
         nextBattleEnemyBonusHP = 0;
         activeBattleTempBlankCards = 0;
+        tookBattleDamageThisRun = false;
         brokeMaxDamageRecordThisRun = false;
         currentStepIndex = 1;
         totalStepsInArea = 10;
         EnsureDefaultEnemyProfiles();
 
-        // 寫入生涯戰績：總場次 +1、起點第 1 步
+        // 寫入生涯戰績：總場次 +1（起點步數待玩家於地圖實際踏入第 1 步後記錄，避免尚未開戰就誤記進度）
         CareerStats.RecordRunStart();
-        CareerStats.RecordStepReached(1);
 
         // 開局配發 1 件 T1 + 1 件 T2 通用道具（不重複）
         inventory.Clear();
@@ -750,9 +763,27 @@ public class GameManager : MonoBehaviour
         if (enchantedCount > 0)
         {
             blacksmithEnchantCount++;
+            CheckStampCollectorAchievement();
         }
 
         return enchantedCount;
+    }
+
+    public void CheckStampCollectorAchievement()
+    {
+        int stampedCount = 0;
+        for (int i = 0; i < masterPlayerDeck.Count; i++)
+        {
+            if (masterPlayerDeck[i] != null && masterPlayerDeck[i].enchantment != CardEnchantment.None)
+            {
+                stampedCount++;
+            }
+        }
+
+        if (stampedCount >= 8)
+        {
+            AchievementManager.Unlock("stamp_collector");
+        }
     }
 
     public void IncrementBlacksmithUpgradeCount()
@@ -796,6 +827,7 @@ public class GameManager : MonoBehaviour
                 cardNames.Add(masterPlayerDeck[idx].ToString());
             }
         }
+        if (cardNames.Count > 0) CheckStampCollectorAchievement();
         return cardNames.Count;
     }
 
@@ -821,6 +853,7 @@ public class GameManager : MonoBehaviour
             masterPlayerDeck[idx].enchantment = enchantment;
             cardNames.Add(masterPlayerDeck[idx].ToString());
         }
+        if (count > 0) CheckStampCollectorAchievement();
         return count;
     }
 
@@ -833,6 +866,7 @@ public class GameManager : MonoBehaviour
         cloned.isWildcard = false;
         cloned.isSealed = false;
         masterPlayerDeck.Add(cloned);
+        if (cloned.enchantment != CardEnchantment.None) CheckStampCollectorAchievement();
         return true;
     }
 
@@ -870,11 +904,14 @@ public class GameManager : MonoBehaviour
         onComplete?.Invoke();
     }
 
-    public void SetMapProgress(int stepIndex, int totalSteps)
+    public void SetMapProgress(int stepIndex, int totalSteps, bool recordCareerStep = true)
     {
         currentStepIndex = Mathf.Max(1, stepIndex);
         totalStepsInArea = Mathf.Max(1, totalSteps);
-        CareerStats.RecordStepReached(currentStepIndex);
+        if (recordCareerStep)
+        {
+            CareerStats.RecordStepReached(currentStepIndex);
+        }
         RefreshTopBar();
     }
 
@@ -1010,6 +1047,9 @@ public class GameManager : MonoBehaviour
         activeBattleTempBlankCards = nextBattleTempBlankCards;
         nextBattleTempBlankCards = 0;
         tookDamageThisBattle = false;
+        itemsUsedThisBattle = 0;
+        consecutiveShowdownWinsThisBattle = 0;
+        foldedThisBattle = false;
         remainingBossAbilityBlocks = blockBossAbilityCount;
 
         table3DController?.SetRoomTheme(Table3DController.RoomTheme.Battle);
@@ -1056,6 +1096,7 @@ public class GameManager : MonoBehaviour
         if (!isResolvingShowdown && playerHP <= 0)
         {
             StopBattleRoutineIfRunning();
+            MarkRunEnded();
             uiManager?.ShowResult(false, BuildDefeatDetailText());
         }
     }
@@ -1998,6 +2039,7 @@ public class GameManager : MonoBehaviour
         soulPactDamageBonusActive = true;
         blockPreShowdownEnemyAbilityThisHand = true;
         inventory.RemoveAt(slotIndex);
+        itemsUsedThisBattle++;
 
         string costNote = item.IsUpgraded ? "（強化免扣血）" : "（消耗 1 HP）";
         uiManager?.UpdatePhaseMsg($"使用【{item.GetDisplayName()}】{costNote}！本手最終勝方傷害額外 +2 HP，且封鎖敵方開牌前能力！");
@@ -2152,6 +2194,7 @@ public class GameManager : MonoBehaviour
                 }
 
                 inventory.RemoveAt(slotIndex);
+                itemsUsedThisBattle++;
                 UpdatePlayerHandRankPreview();
                 StartItemUsePresentation(item, erasedViews, $"使用【{item.GetDisplayName()}】！一次擦除了場上與手牌共 {erasedCount} 張牌的墨汁！");
                 return;
@@ -2275,6 +2318,7 @@ public class GameManager : MonoBehaviour
         }
 
         inventory.RemoveAt(slotIndex);
+        itemsUsedThisBattle++;
         RefreshAllCommunityCardUIs();
         UpdatePlayerHandRankPreview();
 
@@ -2364,6 +2408,7 @@ public class GameManager : MonoBehaviour
         }
 
         inventory.RemoveAt(slotIndex);
+        itemsUsedThisBattle++;
         string revealText = revealedNames.Count > 0 ? $"窺見墨的手牌：{string.Join("、", revealedNames)}" : "已鎖定對手底牌情報";
         uiManager?.UpdatePhaseMsg($"使用【{item.GetDisplayName()}】！{revealText}{bonusNote}");
         UpdateInteractionStates();
@@ -3002,6 +3047,7 @@ public class GameManager : MonoBehaviour
                 if (!waxSealConsumed && pendingItemSlotIndex >= 0 && pendingItemSlotIndex < inventory.Count)
                 {
                     inventory.RemoveAt(pendingItemSlotIndex);
+                    itemsUsedThisBattle++;
                     pendingItemSlotIndex = -1;
                     waxSealConsumed = true;
                 }
@@ -3119,6 +3165,7 @@ public class GameManager : MonoBehaviour
         if (!inkClothConsumed && pendingItemSlotIndex >= 0 && pendingItemSlotIndex < inventory.Count)
         {
             inventory.RemoveAt(pendingItemSlotIndex);
+            itemsUsedThisBattle++;
             pendingItemSlotIndex = -1;
             inkClothConsumed = true;
         }
@@ -3166,6 +3213,7 @@ public class GameManager : MonoBehaviour
         if (pendingItemSlotIndex >= 0 && pendingItemSlotIndex < inventory.Count)
         {
             inventory.RemoveAt(pendingItemSlotIndex);
+            itemsUsedThisBattle++;
         }
 
         ResetItemTargetState();
@@ -3451,22 +3499,119 @@ public class GameManager : MonoBehaviour
         SetPresentingState(true);
 
         activeTieBonusThisHand = TieBonusType.None;
-        playerHP = Mathf.Max(0, playerHP - foldDamage);
-        tookDamageThisBattle = true;
+        foldedThisBattle = true;
+        consecutiveShowdownWinsThisBattle = 0;
+
+        int actualFoldDamage = Mathf.Max(0, foldDamage);
+        playerHP = Mathf.Max(0, playerHP - actualFoldDamage);
+        if (actualFoldDamage > 0)
+        {
+            tookDamageThisBattle = true;
+            tookBattleDamageThisRun = true;
+        }
         table3DController?.TriggerPlayerDamagePulse();
         RefreshTopBar();
-        ClearTemporaryCopyCards();
-
-        uiManager?.UpdatePhaseMsg($"你選擇棄牌止損（生命 -{foldDamage}），不翻開對手底牌，直接發下一手！");
-        yield return new WaitForSeconds(abilityResolveDelay);
 
         if (playerHP <= 0)
         {
+            ClearTemporaryCopyCards();
             isResolvingShowdown = false;
             SetPresentingState(false);
             battleRoutine = null;
+            MarkRunEnded();
             uiManager?.ShowResult(false, BuildDefeatDetailText());
             yield break;
+        }
+
+        if (revealAllCardsOnFold)
+        {
+            // 1. 暫時清除場上與手牌沾墨遮罩並翻開所有未公開的公牌與玩家手牌（純檢視，絕不觸發開牌烙印／傷害／成就）
+            int commViewCount = GetCommunityCardViewCount();
+            for (int i = 0; i < commViewCount && i < communitySlots.Length; i++)
+            {
+                if (communitySlots[i].IsRemoved || communitySlots[i].Card == null) continue;
+                ICardView view = GetCommunityCardView(i);
+                if (view == null) continue;
+                if (view.IsInked) view.SetInked(false);
+                if (!view.IsFaceUp) view.SetFaceUp(true);
+            }
+
+            int playerViewCount = GetPlayerCardViewCount();
+            for (int i = 0; i < playerViewCount && i < playerHand.Count; i++)
+            {
+                ICardView view = GetPlayerCardView(i);
+                if (view == null) continue;
+                if (view.IsInked) view.SetInked(false);
+                if (!view.IsFaceUp) view.SetFaceUp(true);
+            }
+
+            // 2. 翻開敵方尚未公開的底牌
+            List<ICardView> enemyViews = new List<ICardView>(2);
+            int bossViewCount = GetBossCardViewCount();
+            for (int i = 0; i < bossViewCount; i++)
+            {
+                ICardView v = GetBossCardView(i);
+                if (v != null)
+                {
+                    if (v.IsInked) v.SetInked(false);
+                    enemyViews.Add(v);
+                }
+            }
+
+            if (BattlePresenter != null)
+            {
+                yield return StartCoroutine(BattlePresenter.PlayShowdownRevealSequence(enemyViews));
+            }
+            else
+            {
+                for (int i = 0; i < enemyViews.Count; i++)
+                {
+                    if (!enemyViews[i].IsFaceUp) enemyViews[i].SetFaceUp(true);
+                }
+            }
+
+            // 3. 計算對手本手實際牌型並透過點擊任意處關閉的大字結算橫幅呈現
+            List<Card> activeCommunity = new List<Card>(communitySlots.Length);
+            for (int i = 0; i < communitySlots.Length; i++)
+            {
+                if (!communitySlots[i].IsRemoved && communitySlots[i].Card != null)
+                {
+                    activeCommunity.Add(communitySlots[i].Card);
+                }
+            }
+            HandResult enemyActualResult = HandEvaluator.EvaluateHoldEm(bossHand, activeCommunity);
+            string enemyRankName = enemyActualResult.GetRankNameTW();
+
+            string damageTag = actualFoldDamage > 0 ? $"-{actualFoldDamage} HP" : "免扣血";
+            string foldHeadline = $"已棄牌止損（{damageTag}）";
+            string foldDetail = $"對手實為：{enemyRankName}";
+
+            if (BattlePresenter != null)
+            {
+                yield return StartCoroutine(BattlePresenter.PlayResolutionSequence(
+                    isPlayerWin: false,
+                    isTie: true,
+                    finalDamage: 0,
+                    critLabel: null,
+                    enchantmentLogs: null,
+                    playerHP: playerHP,
+                    enemyHP: bossHP,
+                    headlineOverride: foldHeadline,
+                    detailOverride: foldDetail));
+            }
+            else
+            {
+                uiManager?.UpdatePhaseMsg($"{foldHeadline}｜{foldDetail}");
+                yield return new WaitForSeconds(showdownResultDelay);
+            }
+
+            ClearTemporaryCopyCards();
+        }
+        else
+        {
+            ClearTemporaryCopyCards();
+            uiManager?.UpdatePhaseMsg($"你選擇棄牌止損（生命 -{actualFoldDamage}），不翻開對手底牌，直接發下一手！");
+            yield return new WaitForSeconds(abilityResolveDelay);
         }
 
         battleRoutine = null;
@@ -3562,11 +3707,13 @@ public class GameManager : MonoBehaviour
             }
         }
 
-        // 3. 揭開所有仍蓋墨汁的公開牌與玩家致幻手牌並翻回正面，讓玩家看清實際分出勝負的牌面
+        // 3. 統計結算當下仍未擦拭的沾墨張數（供「盲目豪賭」成就判定），再揭開所有沾墨牌翻回正面
+        int inkedCardsAtShowdown = 0;
         for (int i = 0; i < communitySlots.Length; i++)
         {
             if (!communitySlots[i].IsRemoved && communitySlots[i].IsInked)
             {
+                inkedCardsAtShowdown++;
                 communitySlots[i].IsInked = false;
                 RefreshCommunityCardUI(i);
                 GetCommunityCardView(i)?.SetFaceUp(true);
@@ -3577,6 +3724,7 @@ public class GameManager : MonoBehaviour
         {
             if (playerHandInked[i])
             {
+                inkedCardsAtShowdown++;
                 playerHandInked[i] = false;
                 ICardView pv = GetPlayerCardView(i);
                 if (pv != null)
@@ -3602,6 +3750,12 @@ public class GameManager : MonoBehaviour
         uiManager?.UpdateHandRank(playerResult);
         CareerStats.RecordBestHandRank(playerResult.Rank);
 
+        // 隱藏成就：皇家敕令（開牌對決湊出 10-J-Q-K-A 同花順，不限勝負）
+        if (HandEvaluator.IsRoyalFlush(playerResult))
+        {
+            AchievementManager.Unlock("royal_flush");
+        }
+
         int cmp = playerResult.CompareTo(bossResult);
         bool bossLostThisHand = false;
 
@@ -3625,8 +3779,13 @@ public class GameManager : MonoBehaviour
         {
             int bossDmg = currentStake + soulPactBonus + debtCollectorBonus;
             resolvedDamage = bossDmg;
+            consecutiveShowdownWinsThisBattle = 0;
             playerHP = Mathf.Max(0, playerHP - bossDmg);
-            tookDamageThisBattle = true;
+            if (bossDmg > 0)
+            {
+                tookDamageThisBattle = true;
+                tookBattleDamageThisRun = true;
+            }
             activeTieBonusThisHand = TieBonusType.None;
             table3DController?.TriggerPlayerDamagePulse();
 
@@ -3644,6 +3803,7 @@ public class GameManager : MonoBehaviour
         else if (blockedByEliteImmunity)
         {
             // 菁英被動：高牌與一對對其造成 0 傷，但玩家不倒扣血
+            consecutiveShowdownWinsThisBattle = 0;
             activeTieBonusThisHand = TieBonusType.None;
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             RefreshTopBar();
@@ -3719,6 +3879,21 @@ public class GameManager : MonoBehaviour
             {
                 brokeMaxDamageRecordThisRun = true;
             }
+
+            // 單手勝出成就判定
+            consecutiveShowdownWinsThisBattle++;
+            if (consecutiveShowdownWinsThisBattle >= 3) AchievementManager.Unlock("win_streak_3");
+            if (playerResult.Rank == HandRank.FourOfAKind ||
+                playerResult.Rank == HandRank.StraightFlush ||
+                playerResult.Rank == HandRank.RoyalFlush)
+            {
+                AchievementManager.Unlock("royal_quads");
+            }
+            if (playerResult.Rank == HandRank.HighCard) AchievementManager.Unlock("high_card_win");
+            if (HandEvaluator.IsShortDeckWheel(playerResult)) AchievementManager.Unlock("short_wheel");
+            if (finalDamage >= 6) AchievementManager.Unlock("heavy_hitter");
+            if (inkedCardsAtShowdown >= 2) AchievementManager.Unlock("blind_gamble");
+
             bossHP = Mathf.Max(0, bossHP - finalDamage);
             bossLostThisHand = true;
             table3DController?.TriggerBossDamagePulse();
@@ -3742,8 +3917,13 @@ public class GameManager : MonoBehaviour
             // 敵方／Boss 獲勝絕不觸發任何大牌加傷或傷害翻倍；僅累加噬魂與債主追殺
             int bossDmg = currentStake + soulPactBonus + debtCollectorBonus;
             resolvedDamage = bossDmg;
+            consecutiveShowdownWinsThisBattle = 0;
             playerHP = Mathf.Max(0, playerHP - bossDmg);
-            tookDamageThisBattle = true;
+            if (bossDmg > 0)
+            {
+                tookDamageThisBattle = true;
+                tookBattleDamageThisRun = true;
+            }
             activeTieBonusThisHand = TieBonusType.None;
             table3DController?.TriggerPlayerDamagePulse();
 
@@ -3763,6 +3943,7 @@ public class GameManager : MonoBehaviour
         else
         {
             // 平手雙方不扣血，但仍屬開牌結算，手牌血契／鍍金照常觸發
+            consecutiveShowdownWinsThisBattle = 0;
             activeTieBonusThisHand = TieBonusType.None;
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             string detailBonus = resolvedLogs.Count > 0 ? $"｜{string.Join("、", resolvedLogs)}" : string.Empty;
@@ -3827,6 +4008,7 @@ public class GameManager : MonoBehaviour
             isResolvingShowdown = false;
             SetPresentingState(false);
             battleRoutine = null;
+            MarkRunEnded();
             uiManager?.ShowResult(false, BuildDefeatDetailText());
             yield break;
         }
@@ -3861,9 +4043,28 @@ public class GameManager : MonoBehaviour
             SetPresentingState(false);
             battleRoutine = null;
 
+            // 單場戰鬥獲勝成就判定
+            if (playerHP == 1) AchievementManager.Unlock("one_hp_clutch");
+            if (itemsUsedThisBattle >= 3) AchievementManager.Unlock("master_cheater");
+            if (!tookDamageThisBattle) AchievementManager.Unlock("flawless_bout");
+            if (foldedThisBattle) AchievementManager.Unlock("tactical_fold");
+            if (masterPlayerDeck.Count <= 24) AchievementManager.Unlock("slim_deck");
+
+            if (foe.category == EnemyCategory.Boss)
+            {
+                if (isRaisedThisHand) AchievementManager.Unlock("raise_finisher");
+                if (itemsUsedThisBattle == 0) AchievementManager.Unlock("barehanded_ink");
+            }
+
             if (foe.isFinalAreaBoss)
             {
                 CareerStats.RecordClear();
+                AchievementManager.Unlock("clear_area1");
+                if (playerHP >= maxPlayerHP) AchievementManager.Unlock("full_hp_clear");
+                if (inventory.Any(it => it != null && it.Type == ItemType.InkCloth)) AchievementManager.Unlock("keep_ink_cloth");
+                if (!tookBattleDamageThisRun) AchievementManager.Unlock("untouchable_clear");
+
+                MarkRunEnded();
                 uiManager?.ShowResult(
                     true,
                     $"已突破第一區域：{Area1Name}！\n剩餘生命：{playerHP} / {maxPlayerHP}｜剩餘金幣：{gold}{BuildCareerRecordNote()}");
@@ -4407,6 +4608,279 @@ public class GameManager : MonoBehaviour
 
         isPresenting = false;
     }
+
+    #region Presentation Demo Hotkey Helpers (F8 / F9)
+
+    /// <summary>
+    /// [F8] 戰鬥中演示補給／一擊斬殺：補滿玩家命火、+15 金、敵方血量壓至 1 HP（若已 <= 1 則維持 1）並即時刷新戰鬥 UI。
+    /// </summary>
+    public void ApplyDemoBattleCheat()
+    {
+        playerHP = maxPlayerHP;
+        ModifyGold(15);
+
+        if (bossHP > 1)
+        {
+            bossHP = 1;
+        }
+        else if (bossHP < 1)
+        {
+            bossHP = 1;
+        }
+
+        RefreshTopBar();
+        uiManager?.UpdateBossHP(bossHP, bossMaxHP);
+        RefreshBattleInspector();
+        Debug.Log($"[DemoHotkey F8] 戰鬥演示補給：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}、敵方 {bossHP}/{bossMaxHP} HP。");
+    }
+
+    /// <summary>
+    /// [F8] 非戰鬥（地圖／地點）演示補給：補滿玩家命火、+20 金並刷新頂部 HUD。
+    /// </summary>
+    public void ApplyDemoOutOfBattleSupply()
+    {
+        playerHP = maxPlayerHP;
+        ModifyGold(20);
+        RefreshTopBar();
+        Debug.Log($"[DemoHotkey F8] 地圖／地點演示補給：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}。");
+    }
+
+    /// <summary>
+    /// [F9] 在 StartMenu 直接初始化新局資料（跳過序章與一般開局流程，專供一鍵跳轉第 10 步使用）。
+    /// </summary>
+    public void PrepareNewRunWithoutStartingMapForDemo()
+    {
+        AbortCurrentBattleAndClosePopupsForDemo();
+        ClearPausedRunState();
+        HasActiveRun = true;
+
+        maxPlayerHP = defaultMaxPlayerHP;
+        playerHP = maxPlayerHP;
+        gold = 0;
+        inkEncounterCount = 1;
+        hasDroppedInkCloth = false;
+        blacksmithUpgradeCount = 0;
+        blacksmithRemoveCount = 0;
+        blacksmithEnchantCount = 0;
+        InitializeMasterPlayerDeck();
+
+        forbidHighCardWin = false;
+        hasForbiddenItemType = false;
+        blockBossAbilityCount = 0;
+        refillItemsOnBattleStart = false;
+
+        hasDebtCollectorCurse = false;
+        hasSpiritSightBlessing = false;
+        hasHallucinationCurse = false;
+        nextBattleTempBlankCards = 0;
+        nextBattleEnemyBonusHP = 0;
+        activeBattleTempBlankCards = 0;
+        tookBattleDamageThisRun = false;
+        brokeMaxDamageRecordThisRun = false;
+        currentStepIndex = 1;
+        totalStepsInArea = 10;
+        EnsureDefaultEnemyProfiles();
+
+        inventory.Clear();
+        AddRandomStartingItems();
+        ResetItemTargetState();
+        RefreshTopBar();
+        RefreshItemBarUI();
+    }
+
+    /// <summary>
+    /// [F9] 安全收尾目前可能開啟中的戰鬥、演出協程、平手／溢出／選牌彈窗與序章，避免殘留與操作鎖死。
+    /// </summary>
+    public void AbortCurrentBattleAndClosePopupsForDemo()
+    {
+        StopBattleRoutineIfRunning();
+
+        if (battlePresenterSource is BattlePresenter2D presenter2D)
+        {
+            presenter2D.AbortAllPresentationsForDemo();
+        }
+        else if (battlePresenterSource != null)
+        {
+            battlePresenterSource.StopAllCoroutines();
+        }
+
+        isResolvingShowdown = false;
+        isPlayerTurn = false;
+        isPresenting = false;
+        isWaitingForTieDecision = false;
+        isWaitingForOverflowChoice = false;
+        pendingOverflowItem = null;
+        pendingNextHandTieBonus = TieBonusType.None;
+        activeTieBonusThisHand = TieBonusType.None;
+        activeBattleTempBlankCards = 0;
+
+        SetTieDecisionPanelVisible(false);
+        SetItemOverflowPanelVisible(false);
+        ResetItemTargetState();
+        uiManager?.CloseAllOverlaysForDemoJump();
+    }
+
+    /// <summary>
+    /// [F9] 整理第 10 步終戰「墨」演示狀態：安全收尾、補滿命火、+20 金，並透過既有安全機制補入「墨的擦拭布」。
+    /// </summary>
+    public void PrepareFinalBossDemoState()
+    {
+        AbortCurrentBattleAndClosePopupsForDemo();
+        ClearPausedRunState();
+        HasActiveRun = true;
+        EnsureDefaultEnemyProfiles();
+
+        playerHP = maxPlayerHP;
+        ModifyGold(20);
+        inkEncounterCount = TotalEncounters;
+
+        bool hasInkCloth = false;
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            if (inventory[i] != null && inventory[i].Type == ItemType.InkCloth)
+            {
+                hasInkCloth = true;
+                break;
+            }
+        }
+
+        if (!hasInkCloth)
+        {
+            hasDroppedInkCloth = true;
+            GrantStoryInkCloth();
+        }
+
+        RefreshTopBar();
+        RefreshItemBarUI();
+        Debug.Log($"[DemoHotkey F9] 已整備終戰狀態：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}、背包含墨的擦拭布。");
+    }
+
+    #endregion
+
+    #region Lobby Return & In-Memory Pause / Resume (Scheme B)
+
+    public void MarkRunEnded()
+    {
+        HasActiveRun = false;
+        ClearPausedRunState();
+    }
+
+    public void ClearPausedRunState()
+    {
+        HasPausedRun = false;
+        pausedVisiblePanels.Clear();
+    }
+
+    /// <summary>
+    /// 勝利／失敗結算畫面按下「返回大廳」：徹底收尾協程、清除局內與暫停狀態、關閉所有浮層並切回主選單即時刷新戰績。
+    /// </summary>
+    public void ReturnToLobby()
+    {
+        AbortCurrentBattleAndClosePopupsForDemo();
+        MarkRunEnded();
+        uiManager?.ShowStartMenu();
+    }
+
+    /// <summary>
+    /// 檢查目前是否允許暫停返回大廳（嚴格阻擋演出中、對話中、結算橫幅、選牌彈窗或滿包溢出期）。
+    /// </summary>
+    public bool CanPauseToLobby(out string blockReason)
+    {
+        blockReason = string.Empty;
+
+        if (!HasActiveRun || uiManager == null)
+        {
+            return false;
+        }
+
+        if (uiManager.IsStartMenuActive || uiManager.IsResultActive || uiManager.IsPrologueActive)
+        {
+            return false;
+        }
+
+        bool presenterBusy = battlePresenterSource is BattlePresenter2D presenter2D && presenter2D.IsBlockingInteraction;
+        if (isPresenting ||
+            isResolvingShowdown ||
+            battleRoutine != null ||
+            itemPresentationRoutine != null ||
+            presenterBusy ||
+            isWaitingForTieDecision ||
+            isWaitingForOverflowChoice ||
+            targetMode != ItemTargetMode.None ||
+            uiManager.HasBlockingPickerOpen)
+        {
+            blockReason = "演出或選擇進行中，請稍候再返回大廳";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 方案 B：記憶體暫停目前牌局返回主選單（保留全部血量、雙牌堆、地圖、背包與牌面資料）。
+    /// </summary>
+    public bool PauseRunToLobby()
+    {
+        if (!CanPauseToLobby(out string blockReason))
+        {
+            if (!string.IsNullOrEmpty(blockReason))
+            {
+                OnCornerFeedbackRequested?.Invoke(blockReason);
+            }
+            return false;
+        }
+
+        uiManager.HideRulesPopup();
+        uiManager.HideAchievementsPanel();
+        uiManager.HideConfirmNewRunDialog();
+        uiManager.SnapshotAndHideInRunPanels(pausedVisiblePanels);
+
+        HasPausedRun = true;
+        uiManager.ShowStartMenu();
+        return true;
+    }
+
+    /// <summary>
+    /// 從主選單恢復先前暫停的牌局：還原快照面板並即時同步牌背外觀與戰鬥 UI。
+    /// </summary>
+    public void ResumePausedRun()
+    {
+        if (!HasPausedRun || uiManager == null)
+        {
+            return;
+        }
+
+        uiManager.RestoreInRunPanelsFromSnapshot(pausedVisiblePanels);
+        pausedVisiblePanels.Clear();
+        HasPausedRun = false;
+
+        RefreshTopBar();
+        if (uiManager.IsBattleActive)
+        {
+            SyncAllCardBackStyles();
+            UpdateInteractionStates();
+            RefreshBattleInspector();
+        }
+    }
+
+    private void SyncAllCardBackStyles()
+    {
+        CardBackStyle style = AchievementManager.GetSelectedCardBack();
+        if (bossCardUIs != null)
+        {
+            for (int i = 0; i < bossCardUIs.Length; i++) bossCardUIs[i]?.ApplyCardBackStyle(style);
+        }
+        if (communityCardUIs != null)
+        {
+            for (int i = 0; i < communityCardUIs.Length; i++) communityCardUIs[i]?.ApplyCardBackStyle(style);
+        }
+        if (playerCardUIs != null)
+        {
+            for (int i = 0; i < playerCardUIs.Length; i++) playerCardUIs[i]?.ApplyCardBackStyle(style);
+        }
+    }
+
+    #endregion
 
     #region Battle Inspector Panel (Hover & Anti-Leak Logic)
 
