@@ -27,6 +27,14 @@ public class BossSubtitleBarController : MonoBehaviour
     [SerializeField] private Button advanceBarButton;
     [SerializeField] private Button skipButton;
 
+    [Header("100% Achievement Fourth-Wall Lines (Step 1 Ink)")]
+    [SerializeField] private string[] fullAchievementStep1Lines =
+    {
+        "……又是你。這張桌上所有的規則、暗號與把戲，早就被你翻了個底朝天吧？",
+        "既然連莊家的底細都看穿了——這一局，就別再裝作只是過客了。",
+        "來吧，讓我看看站在莊家之上的人，還藏了什麼新手段。"
+    };
+
     private bool advanceRequested;
     private bool skipRequested;
     private bool isPlaying;
@@ -79,10 +87,26 @@ public class BossSubtitleBarController : MonoBehaviour
         }
 
         string prefsKey = GetSeenPrefsKey(profile);
-        bool hasSeenBefore = PlayerPrefs.GetInt(prefsKey, 0) == 1;
-        bool useRepeat = hasSeenBefore && !alwaysPlayFullIntro &&
-                         profile.repeatIntroLines != null && profile.repeatIntroLines.Length > 0;
-        string[] lines = useRepeat ? profile.repeatIntroLines : profile.introLines;
+        bool isStep1Ink = profile.enemyId == "boss_ink_1";
+        bool playFullAchievementDialogue = isStep1Ink &&
+                                           AchievementManager.IsAllUnlocked() &&
+                                           fullAchievementStep1Lines != null &&
+                                           fullAchievementStep1Lines.Length > 0;
+
+        string[] lines;
+        if (playFullAchievementDialogue)
+        {
+            // 100% 全成就專屬破牆台詞：不受 BossIntroSeen 已讀旗標限制
+            lines = fullAchievementStep1Lines;
+        }
+        else
+        {
+            bool hasSeenBefore = PlayerPrefs.GetInt(prefsKey, 0) == 1;
+            bool useRepeat = hasSeenBefore && !alwaysPlayFullIntro &&
+                             profile.repeatIntroLines != null && profile.repeatIntroLines.Length > 0;
+            lines = useRepeat ? profile.repeatIntroLines : profile.introLines;
+        }
+
         if (lines == null || lines.Length == 0)
         {
             yield break;

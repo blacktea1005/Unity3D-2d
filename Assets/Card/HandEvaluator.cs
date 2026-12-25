@@ -263,4 +263,31 @@ public static class HandEvaluator
 
         return new HandResult(HandRank.HighCard, ranksDesc, originalFiveCards);
     }
+
+    /// <summary>
+    /// 判定是否為皇家同花順（同花色且點數嚴格為 10-J-Q-K-A，明確排除 A-6-7-8-9 同花順）。
+    /// </summary>
+    public static bool IsRoyalFlush(HandResult result)
+    {
+        if (result == null) return false;
+        if (result.Rank == HandRank.RoyalFlush) return true;
+
+        return result.Rank == HandRank.StraightFlush &&
+               result.TieBreakers != null &&
+               result.TieBreakers.Count > 0 &&
+               result.TieBreakers[0] == (int)Rank.Ace;
+    }
+
+    /// <summary>
+    /// 判定是否為短牌專屬最小順子 A-6-7-8-9（牌型為順子或同花順，且最高牌計為 9，無 10 以上牌面）。
+    /// </summary>
+    public static bool IsShortDeckWheel(HandResult result)
+    {
+        if (result == null) return false;
+        if (result.Rank != HandRank.Straight && result.Rank != HandRank.StraightFlush) return false;
+
+        return result.TieBreakers != null &&
+               result.TieBreakers.Count > 0 &&
+               result.TieBreakers[0] == (int)Rank.Nine;
+    }
 }

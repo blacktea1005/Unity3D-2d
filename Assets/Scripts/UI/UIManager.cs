@@ -21,6 +21,7 @@ public class UIManager : MonoBehaviour
     [SerializeField] private TMP_Text playerHpText;
     [SerializeField] private TMP_Text goldText;
     [SerializeField] private TMP_Text floorText;
+    [SerializeField] private Button topBarLobbyButton;
 
     [Header("Battle Info Texts")]
     [SerializeField] private TMP_Text bossNameText;
@@ -39,9 +40,34 @@ public class UIManager : MonoBehaviour
     public BattleInspectorPanelController BattleInspector => battleInspectorPanel;
 
     [Header("StartMenu Secondary Buttons")]
+    [SerializeField] private TMP_Text startMenuTitleText;
+    [SerializeField] private Button continueRunButton;
+    [SerializeField] private TMP_Text startButtonLabelText;
     [SerializeField] private Button menuRulesButton;
     [SerializeField] private Button menuItemsButton;
+    [SerializeField] private Button menuAchievementsButton;
+    [SerializeField] private Button quitButton;
+    [SerializeField] private TMP_Text careerStatsTierTitleText;
+    [SerializeField] private Outline careerStatsBoxOutline;
     [SerializeField] private TMP_Text careerStatsBodyText;
+    [SerializeField] private PrologueController prologueController;
+    public PrologueController Prologue => prologueController;
+
+    [Header("Confirm New Run Dialog")]
+    [SerializeField] private GameObject confirmNewRunDialog;
+    [SerializeField] private Button confirmNewRunYesButton;
+    [SerializeField] private Button confirmNewRunCancelButton;
+
+    [Header("Achievements Panel (2-Column ScrollRect & Card Back Selector)")]
+    [SerializeField] private GameObject achievementsPanel;
+    [SerializeField] private TMP_Text achievementsProgressText;
+    [SerializeField] private ScrollRect achievementsScrollRect;
+    [SerializeField] private Transform achievementsGridContent;
+    [SerializeField] private GameObject achievementCardTemplate;
+    [SerializeField] private Button[] cardBackButtons = new Button[4];
+    [SerializeField] private TMP_Text[] cardBackButtonTexts = new TMP_Text[4];
+    [SerializeField] private Outline[] cardBackButtonOutlines = new Outline[4];
+    [SerializeField] private Button closeAchievementsButton;
 
     [Header("Rules & Catalog Popup (Dual Tab)")]
     [SerializeField] private Button rulesButton;
@@ -80,8 +106,9 @@ public class UIManager : MonoBehaviour
     [SerializeField] private Button deckPickerConfirmButton;
     [SerializeField] private Button deckPickerCancelButton;
 
-    [Header("Result Panel Text")]
+    [Header("Result Panel Text & Buttons")]
     [SerializeField] private TMP_Text resultTitleText;
+    [SerializeField] private Button returnToLobbyButton;
     [SerializeField] private Color winTitleColor = new Color(1.0f, 0.82f, 0.40f, 1f);
     [SerializeField] private Color loseTitleColor = new Color(1.0f, 0.42f, 0.42f, 1f);
     [SerializeField] private Color winBgColor = new Color(0.10f, 0.16f, 0.14f, 0.96f);
@@ -113,6 +140,10 @@ public class UIManager : MonoBehaviour
     private int deckMaxSelectCount = 1;
     private bool deckRequireExactSelect = false;
     private Coroutine phaseMsgAutoHideRoutine;
+    private readonly List<GameObject> spawnedAchievementCards = new List<GameObject>();
+    private Color defaultStartMenuTitleColor = Color.white;
+    private bool cachedStartMenuTitleColor;
+    private Action onConfirmNewRunCallback;
 
     private void Awake()
     {
@@ -129,6 +160,64 @@ public class UIManager : MonoBehaviour
         if (menuItemsButton != null)
         {
             menuItemsButton.onClick.AddListener(() => OpenRulesPopup(tabIndex: 1));
+        }
+
+        if (menuAchievementsButton != null)
+        {
+            menuAchievementsButton.onClick.AddListener(OpenAchievementsPanel);
+        }
+
+        if (quitButton != null)
+        {
+            quitButton.onClick.AddListener(OnQuitGameClicked);
+        }
+
+        if (continueRunButton != null)
+        {
+            continueRunButton.onClick.AddListener(OnContinueRunClicked);
+        }
+
+        if (topBarLobbyButton != null)
+        {
+            topBarLobbyButton.onClick.AddListener(OnTopBarLobbyClicked);
+        }
+
+        if (returnToLobbyButton != null)
+        {
+            returnToLobbyButton.onClick.AddListener(OnResultReturnToLobbyClicked);
+        }
+
+        if (confirmNewRunYesButton != null)
+        {
+            confirmNewRunYesButton.onClick.AddListener(OnConfirmNewRunYesClicked);
+        }
+
+        if (confirmNewRunCancelButton != null)
+        {
+            confirmNewRunCancelButton.onClick.AddListener(HideConfirmNewRunDialog);
+        }
+
+        if (closeAchievementsButton != null)
+        {
+            closeAchievementsButton.onClick.AddListener(HideAchievementsPanel);
+        }
+
+        if (cardBackButtons != null)
+        {
+            for (int i = 0; i < cardBackButtons.Length; i++)
+            {
+                int styleIdx = i;
+                if (cardBackButtons[i] != null)
+                {
+                    cardBackButtons[i].onClick.AddListener(() => OnCardBackButtonClicked((CardBackStyle)styleIdx));
+                }
+            }
+        }
+
+        if (startMenuTitleText != null && !cachedStartMenuTitleColor)
+        {
+            defaultStartMenuTitleColor = startMenuTitleText.color;
+            cachedStartMenuTitleColor = true;
         }
 
         if (rulesButton != null)
@@ -179,6 +268,8 @@ public class UIManager : MonoBehaviour
         }
 
         HideRulesPopup();
+        HideAchievementsPanel();
+        HideConfirmNewRunDialog();
         HideSuitPicker();
         HideOptionPicker();
         HideDeckPicker();
@@ -198,6 +289,21 @@ public class UIManager : MonoBehaviour
 
         if (menuRulesButton != null) menuRulesButton.onClick.RemoveAllListeners();
         if (menuItemsButton != null) menuItemsButton.onClick.RemoveAllListeners();
+        if (menuAchievementsButton != null) menuAchievementsButton.onClick.RemoveAllListeners();
+        if (quitButton != null) quitButton.onClick.RemoveListener(OnQuitGameClicked);
+        if (continueRunButton != null) continueRunButton.onClick.RemoveListener(OnContinueRunClicked);
+        if (topBarLobbyButton != null) topBarLobbyButton.onClick.RemoveListener(OnTopBarLobbyClicked);
+        if (returnToLobbyButton != null) returnToLobbyButton.onClick.RemoveListener(OnResultReturnToLobbyClicked);
+        if (confirmNewRunYesButton != null) confirmNewRunYesButton.onClick.RemoveListener(OnConfirmNewRunYesClicked);
+        if (confirmNewRunCancelButton != null) confirmNewRunCancelButton.onClick.RemoveListener(HideConfirmNewRunDialog);
+        if (closeAchievementsButton != null) closeAchievementsButton.onClick.RemoveListener(HideAchievementsPanel);
+        if (cardBackButtons != null)
+        {
+            for (int i = 0; i < cardBackButtons.Length; i++)
+            {
+                if (cardBackButtons[i] != null) cardBackButtons[i].onClick.RemoveAllListeners();
+            }
+        }
         if (rulesButton != null) rulesButton.onClick.RemoveListener(ToggleRulesPopup);
         if (rulesCloseButton != null) rulesCloseButton.onClick.RemoveListener(HideRulesPopup);
         if (tabRulesButton != null) tabRulesButton.onClick.RemoveAllListeners();
@@ -223,15 +329,222 @@ public class UIManager : MonoBehaviour
 
     #region Panel Switching
 
+    public bool IsStartMenuActive => startMenuPanel != null && startMenuPanel.activeSelf;
+    public bool IsBattleActive => battlePanel != null && battlePanel.activeSelf;
+    public bool IsResultActive => resultPanel != null && resultPanel.activeSelf;
+    public bool IsPrologueActive => prologueController != null && prologueController.gameObject.activeSelf;
+    public bool IsMapOrLocationActive =>
+        (mapPanel != null && mapPanel.activeSelf) ||
+        (shopPanel != null && shopPanel.activeSelf) ||
+        (eventPanel != null && eventPanel.activeSelf);
+    public bool HasBlockingPickerOpen =>
+        (deckPickerPanel != null && deckPickerPanel.activeSelf) ||
+        (suitPickerPanel != null && suitPickerPanel.activeSelf) ||
+        (cardOptionPickerPanel != null && cardOptionPickerPanel.activeSelf);
+
+    public void OnQuitGameClicked()
+    {
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
+
+    private void OnContinueRunClicked()
+    {
+        GameManager.Instance?.ResumePausedRun();
+    }
+
+    private void OnTopBarLobbyClicked()
+    {
+        GameManager.Instance?.PauseRunToLobby();
+    }
+
+    private void OnResultReturnToLobbyClicked()
+    {
+        GameManager.Instance?.ReturnToLobby();
+    }
+
+    public void RefreshStartMenuRunButtons(bool hasPausedRun)
+    {
+        if (continueRunButton != null)
+        {
+            continueRunButton.gameObject.SetActive(hasPausedRun);
+        }
+
+        if (startButtonLabelText != null)
+        {
+            startButtonLabelText.text = hasPausedRun ? "開啟新局" : "坐上牌桌";
+        }
+    }
+
+    public void ShowConfirmNewRunDialog(Action onConfirm)
+    {
+        if (confirmNewRunDialog == null)
+        {
+            onConfirm?.Invoke();
+            return;
+        }
+
+        onConfirmNewRunCallback = onConfirm;
+        confirmNewRunDialog.SetActive(true);
+        confirmNewRunDialog.transform.SetAsLastSibling();
+    }
+
+    public void HideConfirmNewRunDialog()
+    {
+        onConfirmNewRunCallback = null;
+        if (confirmNewRunDialog != null)
+        {
+            confirmNewRunDialog.SetActive(false);
+        }
+    }
+
+    private void OnConfirmNewRunYesClicked()
+    {
+        Action cb = onConfirmNewRunCallback;
+        HideConfirmNewRunDialog();
+        cb?.Invoke();
+    }
+
+    /// <summary>
+    /// 供 Esc 鍵呼叫：若大廳彈窗（開新局確認窗、成就殿堂、規則／圖鑑）正開啟，優先關閉最上層彈窗並回傳 true。
+    /// </summary>
+    public bool TryCloseTopLobbyPopup()
+    {
+        if (confirmNewRunDialog != null && confirmNewRunDialog.activeSelf)
+        {
+            HideConfirmNewRunDialog();
+            return true;
+        }
+
+        if (achievementsPanel != null && achievementsPanel.activeSelf)
+        {
+            HideAchievementsPanel();
+            return true;
+        }
+
+        if (rulesPopupPanel != null && rulesPopupPanel.activeSelf)
+        {
+            HideRulesPopup();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 局內記憶體暫停：快照目前開啟中的局內面板並暫時隱藏（絕不清空任何局內邏輯資料）。
+    /// </summary>
+    public void SnapshotAndHideInRunPanels(List<GameObject> snapshotList)
+    {
+        snapshotList.Clear();
+        GameObject[] candidates =
+        {
+            topBarHUD,
+            mapPanel,
+            battlePanel,
+            shopPanel,
+            eventPanel
+        };
+
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            GameObject panel = candidates[i];
+            if (panel != null && panel.activeSelf)
+            {
+                snapshotList.Add(panel);
+                panel.SetActive(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 局內記憶體恢復：關閉主選單與大廳彈窗，依快照還原先前所有局內面板。
+    /// </summary>
+    public void RestoreInRunPanelsFromSnapshot(List<GameObject> snapshotList)
+    {
+        HideConfirmNewRunDialog();
+        HideRulesPopup();
+        HideAchievementsPanel();
+        SetPanelActive(startMenuPanel, false);
+        SetPanelActive(resultPanel, false);
+
+        for (int i = 0; i < snapshotList.Count; i++)
+        {
+            if (snapshotList[i] != null)
+            {
+                snapshotList[i].SetActive(true);
+            }
+        }
+    }
+
+    public void CloseAllOverlaysForDemoJump()
+    {
+        HideRulesPopup();
+        HideAchievementsPanel();
+        HideConfirmNewRunDialog();
+        HideSuitPicker();
+        HideOptionPicker();
+        HideDeckPicker();
+        HidePhaseMsg();
+        prologueController?.ForceStopAndHide();
+    }
+
+    public void HideAllMainPanels()
+    {
+        HideRulesPopup();
+        HideAchievementsPanel();
+        HideConfirmNewRunDialog();
+        SetActivePanel(null, showTopBar: false);
+    }
+
     public void ShowStartMenu()
     {
         HideRulesPopup();
+        HideAchievementsPanel();
+        HideConfirmNewRunDialog();
         SetActivePanel(startMenuPanel, showTopBar: false);
         RefreshCareerStatsUI();
+        bool paused = GameManager.Instance != null && GameManager.Instance.HasPausedRun;
+        RefreshStartMenuRunButtons(paused);
     }
 
     public void RefreshCareerStatsUI()
     {
+        bool allUnlocked = AchievementManager.IsAllUnlocked();
+        Color tierColor = AchievementManager.GetTierBorderColor();
+
+        if (careerStatsTierTitleText != null)
+        {
+            string tierTitle = AchievementManager.GetTierTitle();
+            careerStatsTierTitleText.text = allUnlocked
+                ? $"★ 稱號：{tierTitle} ★"
+                : $"稱號：{tierTitle}";
+            careerStatsTierTitleText.color = allUnlocked
+                ? new Color(0.961f, 0.824f, 0.463f, 1f)
+                : Color.Lerp(tierColor, Color.white, 0.25f);
+        }
+
+        if (careerStatsBoxOutline != null)
+        {
+            careerStatsBoxOutline.effectColor = tierColor;
+        }
+
+        if (startMenuTitleText != null)
+        {
+            if (!cachedStartMenuTitleColor)
+            {
+                defaultStartMenuTitleColor = startMenuTitleText.color;
+                cachedStartMenuTitleColor = true;
+            }
+
+            startMenuTitleText.color = allUnlocked
+                ? new Color(0.961f, 0.824f, 0.463f, 1f) // #F5D276 皇家燙金
+                : defaultStartMenuTitleColor;
+        }
+
         if (careerStatsBodyText == null)
         {
             return;
@@ -245,7 +558,202 @@ public class UIManager : MonoBehaviour
             $"通關 / 場次：{CareerStats.TotalClears} / {CareerStats.TotalRuns}\n" +
             $"最高進度：{bestProgress}\n" +
             $"單手最高傷害：{CareerStats.MaxSingleHandDamage} HP\n" +
-            $"歷史最強成牌：{CareerStats.GetBestHandRankNameTW()}";
+            $"歷史最強成牌：{CareerStats.GetBestHandRankNameTW()}\n" +
+            $"成就解鎖：{AchievementManager.GetUnlockedCount()} / {AchievementManager.TotalCount}";
+    }
+
+    public void RefreshAllAchievementRelatedUI()
+    {
+        RefreshCareerStatsUI();
+        if (achievementsPanel != null && achievementsPanel.activeSelf)
+        {
+            RefreshAchievementsPanelUI();
+        }
+    }
+
+    private void OnCardBackButtonClicked(CardBackStyle style)
+    {
+        if (AchievementManager.SetSelectedCardBack(style))
+        {
+            RefreshCardBackSelectorUI();
+        }
+    }
+
+    private void RefreshCardBackSelectorUI()
+    {
+        if (cardBackButtons == null) return;
+
+        CardBackStyle selected = AchievementManager.GetSelectedCardBack();
+        int count = Mathf.Min(4, cardBackButtons.Length);
+
+        for (int i = 0; i < count; i++)
+        {
+            CardBackStyle style = (CardBackStyle)i;
+            bool unlocked = AchievementManager.IsCardBackUnlocked(style);
+            bool isSelected = unlocked && selected == style;
+            int required = AchievementManager.GetCardBackRequiredCount(style);
+            string styleName = AchievementManager.GetCardBackName(style);
+            CardBackPalette palette = AchievementManager.GetCardBackVisualPalette(style);
+
+            Button btn = cardBackButtons[i];
+            if (btn != null)
+            {
+                btn.interactable = unlocked;
+                Image img = btn.GetComponent<Image>();
+                if (img != null)
+                {
+                    if (!unlocked)
+                        img.color = new Color(0.14f, 0.15f, 0.18f, 0.72f);
+                    else if (isSelected)
+                        img.color = Color.Lerp(palette.BaseColor, new Color(0.28f, 0.22f, 0.10f, 1f), 0.35f);
+                    else
+                        img.color = palette.BaseColor;
+                }
+            }
+
+            if (cardBackButtonOutlines != null && i < cardBackButtonOutlines.Length && cardBackButtonOutlines[i] != null)
+            {
+                cardBackButtonOutlines[i].effectColor = isSelected
+                    ? new Color(0.961f, 0.824f, 0.463f, 1f)
+                    : (unlocked ? palette.BorderColor : new Color(0.28f, 0.30f, 0.35f, 0.50f));
+                cardBackButtonOutlines[i].effectDistance = isSelected
+                    ? new Vector2(3f, -3f)
+                    : new Vector2(1.5f, -1.5f);
+            }
+
+            if (cardBackButtonTexts != null && i < cardBackButtonTexts.Length && cardBackButtonTexts[i] != null)
+            {
+                if (!unlocked)
+                {
+                    cardBackButtonTexts[i].text = $"{styleName}\n<size=78%><color=#8E96A4>[已鎖] 需 {required}/20</color></size>";
+                    cardBackButtonTexts[i].color = new Color(0.62f, 0.65f, 0.70f, 0.85f);
+                }
+                else if (isSelected)
+                {
+                    cardBackButtonTexts[i].text = $"{styleName}\n<size=78%><color=#F5D276>[使用中]</color></size>";
+                    cardBackButtonTexts[i].color = Color.white;
+                }
+                else
+                {
+                    cardBackButtonTexts[i].text = $"{styleName}\n<size=78%><color=#C8D2E0>點擊套用</color></size>";
+                    cardBackButtonTexts[i].color = new Color(0.92f, 0.94f, 0.97f, 1f);
+                }
+            }
+        }
+    }
+
+    public void OpenAchievementsPanel()
+    {
+        if (achievementsPanel == null)
+        {
+            return;
+        }
+
+        RefreshAchievementsPanelUI();
+        achievementsPanel.SetActive(true);
+        achievementsPanel.transform.SetAsLastSibling();
+
+        if (achievementsScrollRect != null && achievementsScrollRect.content != null)
+        {
+            Canvas.ForceUpdateCanvases();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(achievementsScrollRect.content);
+            achievementsScrollRect.verticalNormalizedPosition = 1f;
+        }
+    }
+
+    public void HideAchievementsPanel()
+    {
+        if (achievementsPanel != null)
+        {
+            achievementsPanel.SetActive(false);
+        }
+    }
+
+    private void RefreshAchievementsPanelUI()
+    {
+        int unlocked = AchievementManager.GetUnlockedCount();
+        if (achievementsProgressText != null)
+        {
+            achievementsProgressText.text =
+                $"已解鎖：{unlocked} / {AchievementManager.TotalCount}（公開 {AchievementManager.PublicCount}｜隱藏 {AchievementManager.HiddenCount}）";
+        }
+
+        if (achievementsGridContent == null || achievementCardTemplate == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < spawnedAchievementCards.Count; i++)
+        {
+            if (spawnedAchievementCards[i] != null)
+            {
+                Destroy(spawnedAchievementCards[i]);
+            }
+        }
+        spawnedAchievementCards.Clear();
+
+        achievementCardTemplate.SetActive(false);
+        IReadOnlyList<AchievementDefinition> defs = AchievementManager.GetAllDefinitions();
+
+        for (int i = 0; i < defs.Count; i++)
+        {
+            AchievementDefinition def = defs[i];
+            bool isUnlocked = AchievementManager.IsUnlocked(def.Id);
+            bool maskAsHidden = def.IsHidden && !isUnlocked;
+
+            GameObject cardObj = Instantiate(achievementCardTemplate, achievementsGridContent);
+            cardObj.name = $"AchievementCard_{def.Id}";
+            cardObj.SetActive(true);
+
+            Image bg = cardObj.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.color = isUnlocked
+                    ? new Color(0.15f, 0.13f, 0.08f, 0.96f)
+                    : new Color(0.08f, 0.09f, 0.13f, 0.92f);
+            }
+
+            Outline outline = cardObj.GetComponent<Outline>();
+            if (outline != null)
+            {
+                outline.effectColor = isUnlocked
+                    ? new Color(0.95f, 0.78f, 0.34f, 0.95f)
+                    : new Color(0.28f, 0.31f, 0.38f, 0.70f);
+            }
+
+            TMP_Text titleTmp = cardObj.transform.Find("AchTitle_Text")?.GetComponent<TMP_Text>();
+            if (titleTmp != null)
+            {
+                titleTmp.text = maskAsHidden
+                    ? AchievementManager.HiddenLockedTitle
+                    : (def.IsHidden ? $"[隱藏] {def.Title}" : def.Title);
+                titleTmp.color = isUnlocked
+                    ? new Color(1.0f, 0.88f, 0.48f, 1f)
+                    : new Color(0.70f, 0.74f, 0.80f, 0.88f);
+            }
+
+            TMP_Text statusTmp = cardObj.transform.Find("AchStatus_Text")?.GetComponent<TMP_Text>();
+            if (statusTmp != null)
+            {
+                statusTmp.text = isUnlocked ? "✓ 已解鎖" : (def.IsHidden ? "隱藏" : "未解鎖");
+                statusTmp.color = isUnlocked
+                    ? new Color(0.45f, 0.92f, 0.62f, 1f)
+                    : new Color(0.55f, 0.58f, 0.65f, 0.85f);
+            }
+
+            TMP_Text descTmp = cardObj.transform.Find("AchDesc_Text")?.GetComponent<TMP_Text>();
+            if (descTmp != null)
+            {
+                descTmp.text = maskAsHidden ? AchievementManager.HiddenLockedDescription : def.Description;
+                descTmp.color = isUnlocked
+                    ? new Color(0.92f, 0.94f, 0.97f, 1f)
+                    : new Color(0.64f, 0.68f, 0.74f, 0.85f);
+            }
+
+            spawnedAchievementCards.Add(cardObj);
+        }
+
+        RefreshCardBackSelectorUI();
     }
 
     public void ShowMap()

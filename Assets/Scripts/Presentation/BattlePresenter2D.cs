@@ -45,6 +45,14 @@ public class BattlePresenter2D : MonoBehaviour, IBattlePresenter
     private bool isSequenceRunning;
     private bool resolutionDismissRequested;
 
+    /// <summary>
+    /// 供 GameManager.CanPauseToLobby() 檢查目前是否有進行中的演出、結算橫幅或 Boss 字幕條。
+    /// </summary>
+    public bool IsBlockingInteraction =>
+        isSequenceRunning ||
+        (resolutionBannerOverlay != null && resolutionBannerOverlay.activeSelf) ||
+        (bossSubtitleBar != null && bossSubtitleBar.gameObject.activeSelf);
+
     private void Awake()
     {
         if (resolutionFullScreenDismissButton != null)
@@ -69,6 +77,27 @@ public class BattlePresenter2D : MonoBehaviour, IBattlePresenter
     private void OnResolutionDismissClicked()
     {
         resolutionDismissRequested = true;
+    }
+
+    /// <summary>
+    /// 供報告演示 F9 跳轉安全收尾使用：立即中斷所有演出協程並關閉結算橫幅與 Boss 字幕條。
+    /// </summary>
+    public void AbortAllPresentationsForDemo()
+    {
+        StopAllCoroutines();
+        isSequenceRunning = false;
+        resolutionDismissRequested = false;
+
+        if (resolutionBannerOverlay != null)
+        {
+            resolutionBannerOverlay.SetActive(false);
+        }
+
+        if (bossSubtitleBar != null)
+        {
+            bossSubtitleBar.StopAllCoroutines();
+            bossSubtitleBar.gameObject.SetActive(false);
+        }
     }
 
     private float Scaled(float baseSeconds)
