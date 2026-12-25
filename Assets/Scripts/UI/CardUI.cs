@@ -1,9 +1,10 @@
 using System;
+using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-public class CardUI : MonoBehaviour
+public class CardUI : MonoBehaviour, ICardView
 {
     [Header("UI References")]
     [SerializeField] private TMP_Text rankText;
@@ -18,18 +19,22 @@ public class CardUI : MonoBehaviour
     [SerializeField] private Color inkedBgColor = new Color(0.10f, 0.08f, 0.14f, 1f);
     [SerializeField] private Color inkedTextColor = new Color(0.82f, 0.72f, 0.98f, 1f);
     [SerializeField] private Color lockedBgColor = new Color(0.92f, 0.84f, 1.0f, 1f);
+    [SerializeField] private Color sealedBgColor = new Color(0.98f, 0.90f, 0.74f, 1f);
+    [SerializeField] private Color wildcardBgColor = new Color(0.98f, 0.92f, 0.65f, 1f);
     [SerializeField] private Color tempCopyBgColor = new Color(0.86f, 0.96f, 1.0f, 1f);
     [SerializeField] private Color removedBgColor = new Color(0.22f, 0.22f, 0.25f, 0.55f);
     [SerializeField] private Color removedTextColor = new Color(0.70f, 0.70f, 0.74f, 0.85f);
     [SerializeField] private float selectedOffsetY = 20f;
 
-    public event Action<CardUI> OnCardClicked;
+    public event Action<ICardView> OnCardClicked;
 
     public Card CurrentCard { get; private set; }
     public bool IsFaceUp { get; private set; }
     public bool IsSelected => isSelected;
     public bool IsInked { get; private set; }
     public bool IsLocked { get; private set; }
+    public bool IsSealed { get; private set; }
+    public CardEnchantment Enchantment { get; private set; }
     public bool IsTemporaryCopy { get; private set; }
     public bool IsRemoved { get; private set; }
 
@@ -106,6 +111,8 @@ public class CardUI : MonoBehaviour
         IsFaceUp = faceUp;
         IsInked = false;
         IsLocked = false;
+        IsSealed = card != null && card.isSealed;
+        Enchantment = card != null ? card.enchantment : CardEnchantment.None;
         IsTemporaryCopy = false;
         IsRemoved = false;
 
@@ -124,12 +131,26 @@ public class CardUI : MonoBehaviour
     }
 
     /// <summary>
-    /// 設定墨汁遮蓋狀態（隱藏真實點數花色，顯示墨汁白模提示）。
+    /// 播放翻牌動畫（2D 白盒階段直接翻面並結束，保留給階段二 3D 翻牌動畫使用）。
+    /// </summary>
+    public IEnumerator PlayFlipAnimation(bool faceUp)
+    {
+        SetFaceUp(faceUp);
+        yield break;
+    }
+
+    /// <summary>
+    /// 設定墨汁遮蓋狀態（隱藏真實點數花色，顯示墨汁白模提示；清墨時自動確保翻成正面顯露）。
     /// </summary>
     public void SetInked(bool inked)
     {
         CacheComponents();
+        bool wasInked = IsInked;
         IsInked = inked;
+        if (wasInked && !inked)
+        {
+            IsFaceUp = true;
+        }
         RefreshVisuals();
     }
 
@@ -140,6 +161,26 @@ public class CardUI : MonoBehaviour
     {
         CacheComponents();
         IsLocked = locked;
+        RefreshVisuals();
+    }
+
+    /// <summary>
+    /// 設定封蠟狀態（免疫敵方能力干擾與莊家的鈴重洗）。
+    /// </summary>
+    public void SetSealed(bool sealedState)
+    {
+        CacheComponents();
+        IsSealed = sealedState;
+        RefreshVisuals();
+    }
+
+    /// <summary>
+    /// 設定牌面烙印徽章（血契／鍍金／重擊／暗眼）。
+    /// </summary>
+    public void SetEnchantment(CardEnchantment enchantment)
+    {
+        CacheComponents();
+        Enchantment = enchantment;
         RefreshVisuals();
     }
 
@@ -165,6 +206,8 @@ public class CardUI : MonoBehaviour
             CurrentCard = null;
             IsInked = false;
             IsLocked = false;
+            IsSealed = false;
+            Enchantment = CardEnchantment.None;
             IsTemporaryCopy = false;
             SetSelected(false);
         }
@@ -248,28 +291,7 @@ public class CardUI : MonoBehaviour
             return;
         }
 
-        // 2. 蓋牌（例如 Boss 未公開手牌）
-        if (!IsFaceUp)
-        {
-            if (cardBgImage != null)
-            {
-                cardBgImage.color = defaultCardBgColor;
-            }
-
-            if (backOverlayImage != null)
-            {
-                backOverlayImage.color = defaultBackOverlayColor;
-            }
-
-            if (cardBackOverlay != null)
-            {
-                cardBackOverlay.SetActive(true);
-            }
-
-            return;
-        }
-
-        // 3. 墨汁遮蓋（隱藏真實點數花色，顯示黑墨底 + 「墨」字提示）
+        // 2. 墨汁遮蓋優先於蓋牌（支援「背面直接噴墨」0 幀不洩漏真實牌面）
         if (IsInked)
         {
             if (cardBackOverlay != null)
@@ -297,6 +319,27 @@ public class CardUI : MonoBehaviour
             return;
         }
 
+        // 3. 蓋牌（例如 Boss 未公開手牌或發牌階段背面朝上）
+        if (!IsFaceUp)
+        {
+            if (cardBgImage != null)
+            {
+                cardBgImage.color = defaultCardBgColor;
+            }
+
+            if (backOverlayImage != null)
+            {
+                backOverlayImage.color = defaultBackOverlayColor;
+            }
+
+            if (cardBackOverlay != null)
+            {
+                cardBackOverlay.SetActive(true);
+            }
+
+            return;
+        }
+
         // 4. 正常翻開（含追視鎖定／拓印臨時牌白模提示）
         if (cardBackOverlay != null)
         {
@@ -305,9 +348,21 @@ public class CardUI : MonoBehaviour
 
         if (cardBgImage != null)
         {
-            if (IsLocked)
+            if (CurrentCard != null && CurrentCard.isCurseBlank)
+            {
+                cardBgImage.color = removedBgColor;
+            }
+            else if (CurrentCard != null && CurrentCard.isWildcard)
+            {
+                cardBgImage.color = wildcardBgColor;
+            }
+            else if (IsLocked)
             {
                 cardBgImage.color = lockedBgColor;
+            }
+            else if (IsSealed)
+            {
+                cardBgImage.color = sealedBgColor;
             }
             else if (IsTemporaryCopy)
             {
@@ -321,18 +376,26 @@ public class CardUI : MonoBehaviour
 
         if (CurrentCard != null)
         {
-            Color textColor = CurrentCard.IsRed ? redSuitColor : blackSuitColor;
+            Color textColor = CurrentCard.isWildcard
+                ? new Color(0.55f, 0.14f, 0.65f, 1f)
+                : (CurrentCard.IsRed ? redSuitColor : blackSuitColor);
 
             if (rankText != null)
             {
-                string suffix = IsLocked ? "鎖" : (IsTemporaryCopy ? "複" : string.Empty);
-                rankText.text = CurrentCard.GetRankString() + suffix;
+                string stateTag = string.Empty;
+                if (IsLocked) stateTag += "鎖";
+                if (IsSealed) stateTag += "封";
+                if (IsTemporaryCopy) stateTag += "複";
+                rankText.text = CurrentCard.GetRankString() + stateTag;
                 rankText.color = textColor;
             }
 
             if (suitText != null)
             {
-                suitText.text = CurrentCard.GetSuitSymbol();
+                string enchTag = Card.GetEnchantmentShortName(Enchantment);
+                suitText.text = string.IsNullOrEmpty(enchTag)
+                    ? CurrentCard.GetSuitSymbol()
+                    : $"{CurrentCard.GetSuitSymbol()}\n<size=46%><b>{enchTag}</b></size>";
                 suitText.color = textColor;
             }
         }

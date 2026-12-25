@@ -26,7 +26,7 @@ namespace HoldemRoguelike.EditorTools
         private static readonly Color ShowdownBtnColor = new Color(0.68f, 0.18f, 0.22f, 1.0f);
         private static readonly Color ItemBtnColor = new Color(0.20f, 0.24f, 0.30f, 1.0f);
 
-        [MenuItem("Tools/Holdem UI/Build BattlePanel")]
+        [MenuItem("Tools/Holdem UI/Build BattlePanel", priority = 20)]
         public static void BuildBattlePanel()
         {
             GameObject battlePanel = FindSceneObjectByName(BattlePanelName);
@@ -255,15 +255,15 @@ namespace HoldemRoguelike.EditorTools
                 anchoredPos: new Vector2(570f, 55f),
                 sizeDelta: new Vector2(200f, 80f));
 
-            // ItemBar（HorizontalLayoutGroup）-> 3 顆 ItemSlot_Btn
+            // ItemBar（HorizontalLayoutGroup）-> 4 顆 ItemSlot_Btn（對齊 GameManager.maxInventorySize = 4）
             RectTransform itemBar = CreateHorizontalRow(
                 "ItemBar",
                 bottomArea,
                 anchoredPos: new Vector2(0f, -118f),
-                sizeDelta: new Vector2(760f, 84f),
-                spacing: 24f);
+                sizeDelta: new Vector2(960f, 84f),
+                spacing: 20f);
 
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
             {
                 CreateButton(
                     $"ItemSlot_Btn_{i}",

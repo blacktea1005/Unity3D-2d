@@ -43,7 +43,7 @@ namespace HoldemRoguelike.EditorTools
         private static readonly Color AccentAmberBtnColor = new Color(0.52f, 0.32f, 0.16f, 1.0f);
         private static readonly Color AccentRedBtnColor = new Color(0.58f, 0.16f, 0.22f, 1.0f);
 
-        [MenuItem("Tools/Holdem UI/Build TopBar_HUD + Remaining 5 Panels", priority = 10)]
+        [MenuItem("Tools/Holdem UI/Build TopBar_HUD + Remaining 5 Panels", priority = 21)]
         public static void BuildTopBarAndRemainingPanels()
         {
             string[] targetNames =
@@ -109,102 +109,6 @@ namespace HoldemRoguelike.EditorTools
             Selection.activeGameObject = shopPanel;
 
             Debug.Log("[RemainingPanelsBuilder] 已隱藏 BattlePanel，並完成建置 TopBar_HUD、ShopPanel、MapPanel、EventPanel、StartMenuPanel、ResultPanel！請記得按 Ctrl+S 儲存場景。");
-        }
-
-        [MenuItem("Tools/Holdem UI/Build TopBar_HUD", priority = 19)]
-        public static void BuildTopBarHUD()
-        {
-            GameObject topBar = FindSceneObjectByName("TopBar_HUD");
-            if (topBar == null)
-            {
-                EditorUtility.DisplayDialog("找不到 TopBar_HUD", "目前場景找不到 TopBar_HUD，請確認已開啟 MainGameScene。", "確定");
-                return;
-            }
-
-            if (topBar.transform.childCount > 0)
-            {
-                bool confirmed = EditorUtility.DisplayDialog(
-                    "重建 TopBar_HUD？",
-                    "TopBar_HUD 內目前已存在子物件。\n是否清除現有子物件並重新建置？（支援 Ctrl+Z 復原）",
-                    "清除並重建",
-                    "取消");
-                if (!confirmed)
-                    return;
-            }
-
-            TMP_FontAsset font = LoadFontAsset();
-
-            Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName("Build TopBar_HUD UI");
-            int undoGroup = Undo.GetCurrentGroup();
-
-            BuildTopBarHUDInternal(topBar, font);
-            SetObjectActive(topBar, true);
-
-            Undo.CollapseUndoOperations(undoGroup);
-            EditorSceneManager.MarkSceneDirty(topBar.scene);
-            Selection.activeGameObject = topBar;
-
-            Debug.Log("[RemainingPanelsBuilder] TopBar_HUD 建置完成！請記得按 Ctrl+S 儲存場景。");
-        }
-
-        [MenuItem("Tools/Holdem UI/Build ShopPanel", priority = 20)]
-        public static void BuildShopPanel() => RunSinglePanelBuild("ShopPanel", BuildShopPanelInternal);
-
-        [MenuItem("Tools/Holdem UI/Build MapPanel", priority = 21)]
-        public static void BuildMapPanel() => RunSinglePanelBuild("MapPanel", BuildMapPanelInternal);
-
-        [MenuItem("Tools/Holdem UI/Build EventPanel", priority = 22)]
-        public static void BuildEventPanel() => RunSinglePanelBuild("EventPanel", BuildEventPanelInternal);
-
-        [MenuItem("Tools/Holdem UI/Build StartMenuPanel", priority = 23)]
-        public static void BuildStartMenuPanel() => RunSinglePanelBuild("StartMenuPanel", BuildStartMenuPanelInternal);
-
-        [MenuItem("Tools/Holdem UI/Build ResultPanel", priority = 24)]
-        public static void BuildResultPanel() => RunSinglePanelBuild("ResultPanel", BuildResultPanelInternal);
-
-        private delegate void PanelBuildAction(GameObject panel, TMP_FontAsset font, Sprite uiSprite);
-
-        private static void RunSinglePanelBuild(string panelName, PanelBuildAction buildAction)
-        {
-            GameObject panel = FindSceneObjectByName(panelName);
-            if (panel == null)
-            {
-                EditorUtility.DisplayDialog(
-                    $"找不到 {panelName}",
-                    $"在目前開啟的場景中找不到名為 \"{panelName}\" 的物件。\n請確認已開啟 MainGameScene。",
-                    "確定");
-                return;
-            }
-
-            if (panel.transform.childCount > 0)
-            {
-                bool confirmed = EditorUtility.DisplayDialog(
-                    $"重建 {panelName}？",
-                    $"{panelName} 內目前已存在子物件。\n是否清除現有子物件並重新建置？\n（此操作支援 Ctrl+Z 復原）",
-                    "清除並重建",
-                    "取消");
-                if (!confirmed)
-                    return;
-            }
-
-            TMP_FontAsset font = LoadFontAsset();
-            Sprite uiSprite = LoadUISprite();
-
-            Undo.IncrementCurrentGroup();
-            Undo.SetCurrentGroupName($"Build {panelName} UI");
-            int undoGroup = Undo.GetCurrentGroup();
-
-            // 隱藏其他全螢幕 Panel，僅顯示目前建置的 Panel 方便預覽
-            SetAllFullScreenPanelsActive(false);
-            buildAction(panel, font, uiSprite);
-            SetObjectActive(panel, true);
-
-            Undo.CollapseUndoOperations(undoGroup);
-            EditorSceneManager.MarkSceneDirty(panel.scene);
-            Selection.activeGameObject = panel;
-
-            Debug.Log($"[RemainingPanelsBuilder] {panelName} UI 建置完成！請記得按 Ctrl+S 儲存場景。");
         }
 
         // =========================================================================
