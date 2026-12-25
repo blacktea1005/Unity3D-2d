@@ -217,3 +217,86 @@
 - **局內記憶體暫停與繼續牌局（方案 B）**：
   - `TopBar_HUD` 右側新增 `TopBarLobby_Btn`（`返回大廳`），點擊或按 `Esc` 經 `CanPauseToLobby()` 確認非演出／對話／結算／選牌／溢出期間後，快照隱藏所有局內面板（不清空任何局內資料）並切回主選單。
   - 暫停期間主選單最上方顯示暖金框 `[ 繼續牌局 ]`（`ContinueRun_Btn`），原開始鈕文字切換為 `開啟新局`（點擊先彈出 `ConfirmNewRun_Dialog` 防止誤覆蓋進度）；恢復牌局時自動同步玩家在大廳剛切換的最新牌背主題。
+
+---
+
+## 八、階段 6：3D 暗黑賭桌白盒場景架構（`feat/3d-table`）
+
+### 8.1 URP 雙 Renderer 與獨立場景保護
+- **分支策略**：於獨立分支 `feat/3d-table` 開發，完全不覆蓋或污染已封存的 `2d-final`；原 2D 場景 `Assets/Scenes/SampleScene.unity` 嚴格保持原狀。
+- **URP 雙 Renderer（`Assets/Settings/UniversalRP.asset`）**：
+  - Index `0`：`Renderer2D`（供 `SampleScene.unity` 使用）
+  - Index `1`：`Holdem3D_Renderer`（`Assets/Settings/Holdem3D_Renderer.asset`，供 `SampleScene_3D.unity` 的 `Main Camera` 透過 `UniversalAdditionalCameraData.SetRenderer(1)` 指定使用）
+- **建置工具**（[Table3DWhiteboxBuilder.cs](Assets/Scripts/Editor/Table3DWhiteboxBuilder.cs)、[Table3DBattleWiringTool.cs](Assets/Scripts/Editor/Table3DBattleWiringTool.cs)）：
+  - `Tools -> Holdem 3D -> 1. Setup SampleScene_3D & Whitebox`：複製並開啟 `Assets/Scenes/SampleScene_3D.unity`、停用 `Global Light 2D`、設定透視鏡頭、重建 `Table3D_Root` 並自動綁定 `Table3DLayoutRef`。
+  - `Tools -> Holdem 3D -> 2. Toggle 2D Canvas Preview (Edit Mode)`：Edit Mode 一鍵開關根 2D `Canvas`，便於檢視純 3D 賭桌構圖與 HUD 疊加效果。
+  - `Tools -> Holdem 3D -> 3. Wire 3D Battle & Transparent HUD`：僅對 `SampleScene_3D.unity` 執行——隱藏白盒佔位板、於 9 個卡位建立實體雙面 `Card3D`、切換 `GameManager` 指向 `BattlePresenter3D`，並對戰鬥 HUD 進行透明防穿透瘦身。
+
+### 8.2 3D 鏡頭、賭桌白盒、防過曝照明與錨點配置（`Table3D_Root`）
+- **第一人稱透視鏡頭（`Main Camera`）**：`pos = (0.24, 1.84, -1.68)`、`rot = (37°, 0°, 0°)`、`FOV = 40°`、`Near = 0.05`、`Far = 40`、`SolidColor = #090C11`、`renderPostProcessing = true`，精算避開上緣 11% `TopBar_HUD`、右側 22% `BattleInspectorPanel` 與下緣 18% 操作列，讓三排 9 張牌具充裕呼吸間距。
+- **賭桌與材質（`Assets/Materials/Table3D/`，皆為 `URP/Lit`）**：
+  - 胡桃木外框 `2.36m × 1.56m`（桌面高度 `y = 0.78m`、`#1D1512`、Smoothness `0.32`）、防反光暗墨毛氈 `2.12m × 1.32m`（`#131B1D`、Smoothness `0.06`）、四根桌腳與外圍暗色地板／背景幕牆。
+- **防過曝三點照明與輕量後製**：
+  - 吊燈（`y = 2.45m`）＋朝下冷白 Spot Light（`#DDE9F7`、`spotAngle = 80°`、Intensity `7.2`、Soft Shadows，均勻照亮遠近三排且不泛白）；玩家側暖橘補光 Point Light（關閉陰影）；環境光 `AmbientMode.Flat` 設為 `#1E2734`。
+  - Global `Volume` 使用 `Assets/Settings/Holdem3D_VolumeProfile.asset`（Bloom `Threshold 1.40 / Intensity 0.22` 防紙面泛白 ＋ Vignette `0.26`）。
+- **結構化參照組件（`Table3DLayoutRef`）**：掛載於 `Table3D_Root`，以 `[SerializeField]` 綁定 `BossCardAnchors[2]`（`z = +0.46`，傾角 `14°`）、`CommunityCardAnchors[5]`（`z = -0.04`，傾角 `14°`）、`PlayerCardAnchors[2]`（`z = -0.58`，`0.85x` 縮放、傾角 `36°`）、`DeckAnchor`、`CandleAnchors[10]`（左右各 5 供步驟 21-A）、`BossPresenceAnchor`（供步驟 21-B）與燈光／鏡頭參照，零 `GameObject.Find`。
+
+### 8.3 3D 實體卡牌、表現層與透明防穿透 HUD（步驟 20-B & 20-C）
+- **`Card3D.cs`（完整實作 `ICardView`）**：
+  - 實體尺寸 `0.21m × 0.30m × 0.006m`（低反光象牙紙白 `#ECE6DA`、Smoothness `0.08`），正反面採無 `GraphicRaycaster` 的 World Space Canvas（`±0.004m` 偏移杜絕 Z-Fighting，復用 `NotoSansTC-Regular SDF.asset` 繁中字型）。
+  - 完整呈現點數花色、4 種烙印角標（血契／鍍金／重擊／暗眼）、正反雙面同步墨蝕覆蓋層（0 幀洩漏）、封蠟／追視鎖定／臨時複製標記與亮金／青藍四邊高亮框（懸停抬升 `+0.02m`、選取抬升 `+0.04m`）。
+  - 於 `OnEnable` 訂閱 `AchievementManager.OnCardBackChanged` 支援 4 款成就牌背即時換裝；套用 `RoyalDecree` 時自動拉高 3D 背框材質 Metallic（`0.92`）與 Smoothness（`0.88`），翻牌經吊燈透出真實鎏金反光。
+  - 實作 `PlayDealFrom(...)` 飛牌入場弧線與 `PlayFlipAnimation(...)` 180° 平滑拋翻動畫（含逾時防卡死）。
+- **`BattlePresenter3D.cs`（完整實作 `IBattlePresenter`）**：
+  - 100% 功能對齊 `BattlePresenter2D`（含 `IsBlockingInteraction`、`AbortAllPresentationsForDemo`、飛牌／翻牌／敵方能力／暗眼窺視／道具回饋／開牌懸念／共享全螢幕結算橫幅與棄牌亮牌檢視）。
+  - `Update()` 內建雙道防穿透射線：第一道 `EventSystem.current.IsPointerOverGameObject()`；第二道檢查 `BattlePanel` 啟用且所有 17 個覆蓋／選牌／彈窗面板皆關閉；懸停 3D 卡牌即時連動右側 `BattleInspectorPanel`（嚴守未公開／沾墨防洩漏規則）。
+- **透明戰鬥 HUD 瘦身**：停用 `BattlePanel` 與上／中／下三區整片背景 `Image`（`raycastTarget = false`），隱藏 9 張 2D `CardUI` 與 2D 頭像框；剩餘戰鬥 UI 收斂為緊貼四角的半透明深色玻璃框（`alpha = 0.72`），完全不遮擋 3D 牌桌亦不阻擋牌面點擊。
+
+### 8.4 10 根實體命火蠟燭、加注光影聯動與敵方暗火（步驟 21-A）
+- **效能硬性規範（內顯穩 60 FPS）**：20 根蠟燭／暗火**絕不各自掛載即時 Point Light**，全數以 `MaterialPropertyBlock` 驅動 `URP/Lit` HDR Emission（配合 Volume Bloom 門檻 `1.40`）＋ 單發（非 Looping）青煙／黑煙粒子；全場僅平滑調控既有的 `Overhead_SpotLight` 與 `PlayerEdge_WarmFillLight`（無陰影）。
+- **`LifeFlameCandle3D.cs`（三態區分：`CandleVisualState`）**：
+  - `Lit`：完整象牙燭身（`#CBBFA6`，`0.06m～0.10m` 參差高度）、燭芯與水滴狀 HDR 火苗——支援正常暖金橘搖曳（`HDR 1.85`）、加注血紅橘竄火（高度 `1.78x`、`HDR 2.85`）、1 HP 殘火危急劇烈閃爍（高度 `0.55x`）與回血平滑重燃。
+  - `Extinguished`（目前血量不足但仍在 `maxHp` 內）：保留完整燭身與燭芯、隱藏火苗，由亮轉熄時單發青灰煙霧（`1.2s`），清楚傳達可於綠洲重燃。
+  - `RemovedMaxHp`（索引超過目前 `maxHp`，祭壇／事件扣除生命上限）：保留深金屬燭台底座，將燭身壓扁成極矮焦黑殘蠟並隱藏燭芯與火苗，清楚區分「上限永久失去」與一般扣血。
+- **`TableCandleSystem3D.cs` 與無侵入事件串接**：
+  - `GameManager` 透過 `OnPlayerHealthChanged`、`OnEnemyHealthChanged`、`OnHandRaisedStateChanged` 三事件由 `BattlePresenter3D` 轉發至 `TableCandleSystem3D`（2D `SampleScene` 無訂閱者，零影響、零 NRE）。
+  - 玩家 10 根蠟燭（左 5 右 5 依索引 `0..9` 由內向外對稱排列）扣血／扣上限時由外側往內側逐根熄滅冒煙，剩 1 血時內側第 0 根進入殘火危急態；加注時所有亮著蠟燭竄火、吊燈壓暗至 `0.78x`、玩家側暖橘光依剩餘比例與加注狀態變亮轉血紅橘。
+  - 遠側 Boss 兩側對稱配置 10 根暗紫青色敵方「墨火暗燭」，依實際 `enemyMaxHp`（4 / 6 / 8 / 10）動態顯示對應根數，扣血由外側往內熄滅冒黑煙。
+- **建置工具**（[Table3DCandleBuilderTool.cs](Assets/Scripts/Editor/Table3DCandleBuilderTool.cs)）：`Tools -> Holdem 3D -> 4. Setup Life Candles & Stake FX`（僅對 `SampleScene_3D.unity` 執行，材質存檔於 `Assets/Materials/Table3D/Candles/`，同步將 `DeckAnchor` 等比縮為 `0.21 × 0.045 × 0.30m` 薄疊移至右上方莊家側空位 `(0.80, 0.784, +0.44)`）。
+
+### 8.5 1 HP 瀕死心跳演出、Boss「墨」3D 壓迫感與桌前道具擺件（步驟 21-B）
+- **1 HP 瀕死心跳與「孤注一擲」演出**（[TableCandleSystem3D.cs](Assets/Scripts/3D/TableCandleSystem3D.cs)、[LifeFlameCandle3D.cs](Assets/Scripts/3D/LifeFlameCandle3D.cs)）：
+  - **零資產汙染 Vignette 心跳**：執行期複製 `Holdem3D_VolumeProfile.asset` 為獨立實例（`OnDestroy` 自動還原並銷毀），1 HP 戰鬥中染成極暗血色（`#3A080C`）以「咚－咚」雙拍節奏在 `0.32～0.44` 間收縮；回血或離開戰鬥平滑復原預設值（`0.26`）。
+  - **1 命加注孤注一擲**：1 HP 未加注維持 `0.55x` 劇烈閃爍殘火；1 HP 按下加注時最後一根孤火逆勢竄升為 `2.20x` 血紅狂焰（`HDR 3.20`），搭配 `PlayerEdge_WarmFillLight` 短暫血紅脈衝。
+  - **吊燈電流閃爍與血量呼吸**：1 HP 戰鬥中主吊燈每隔 `2.5～4.5s` 短促輕閃（嚴格限於 `0.88x～1.0x` 不閃黑）；頂部 `PlayerHP_Text` 隨心跳微幅縮放（`1.0x～1.08x`），脫離立即復原。
+- **Boss「墨」3D 暗影與「追視」眼球**（[BossInkPresence3D.cs](Assets/Scripts/3D/BossInkPresence3D.cs)）：
+  - 建置於對面座位陰影處 `(0.00, 0.56, +0.86)`（雙眼投影 `v ≈ 0.86` 高於 Boss 牌、兜帽頂 `v ≈ 0.90` 低於 `TopBar_HUD`）；含濃黑兜帽肩影（`#07080B`）、4 條分段蠕動觸鬚、HDR 發光雙眼（零額外即時燈光）與菁英「墨眼監場」專屬中央單眼。
+  - 依敵人與遭遇階段自動切換外觀（非戰鬥完全隱藏；墨 1 靜坐微亮低垂 → 墨 2 銳利冷紫觸鬚加快 → 墨 3 前傾放大 `1.12x` ＋ 慢速上升黑墨微粒；小怪／菁英自動區隔）。
+  - 接通【追視】鎖定事件（`FocusOnCard(Transform)`）：雙眼平滑轉向死盯被鎖定 3D 卡牌，該牌同步亮起細微暗紫凝視外框；解除鎖定或結算後恢復游移盯視玩家。
+- **`Card3D` 濃墨黑霧與驅散特效**：沾墨覆蓋升級為深濃暗墨（`#0B0912`）＋幽紫細框＋高對比「墨 / ?」，沾墨期間播放輕量上升黑霧粒子；清除墨汁時瞬間觸發橫向刷散黑墨微粒爆發與 `CanvasGroup` 0.3s 平滑淡出。
+- **桌前 4 格迷你實體道具擺件**（[TableItemProps3D.cs](Assets/Scripts/3D/TableItemProps3D.cs)）：置於玩家手牌左側前桌沿 `(x = -0.58..-0.31, z = -0.68)`（空槽自動隱藏，內建 11 種低多邊形道具造型），透過 `BattlePresenter3D` 雙道防穿透射線與左下 2D 道具欄雙向連動右側 `BattleInspectorPanel` 情報與點擊使用。
+- **建置工具**（[Table3DBossAndFxBuilderTool.cs](Assets/Scripts/Editor/Table3DBossAndFxBuilderTool.cs)）：`Tools -> Holdem 3D -> 5. Setup Boss Ink Presence & 1HP FX`（僅對 `SampleScene_3D.unity` 執行，材質存檔於 `Assets/Materials/Table3D/BossInk/` 與 `Props/`）。
+
+### 8.6 電影運鏡、完整暗房天花板吊燈與 13 造型雙向道具擺件（階段 7 視覺升級）
+- **31° 放緩鏡頭與 Boss 輪廓凸顯**：
+  - `Main Camera` 基準機位調為 `pos = (0.24, 1.66, -1.80)`、`rot = (31°, 0°, 0°)`；Boss 與公牌傾角微調為 `20°`，玩家手牌維持 `38°`。
+  - `BossPresenceAnchor` 抬高至 `(0.00, 0.64, +0.86)`，兜帽肩部套用冷藍灰微反差材質（`#161D28`），頭肩與發光雙眼完整高於遠側 Boss 牌且不碰頂部 `TopBar_HUD`。
+- **完整暗房、天花板橫樑與微晃吊燈**（[PendantLampSway3D.cs](Assets/Scripts/3D/PendantLampSway3D.cs)）：
+  - 四面暗石／深木牆壁、6 根暗柱、天花板（`y = 3.14m`）與 3 根橫樑（`y = 3.00m`，材質存檔 `Assets/Materials/Table3D/Room/`，全部關閉陰影投射省效能），抬頭環顧絕不露空。
+  - 既有吊燈與 `Overhead_SpotLight` 掛入天花板鐵鏈樞紐 `PendantLamp_SwayPivot`，以 `±1.2°` 極低頻微擺帶出桌面光圈呼吸感（新增即時燈光數 = `0`）。
+- **受限電影運鏡控制器**（[Table3DCameraController.cs](Assets/Scripts/3D/Table3DCameraController.cs)，新舊 Input System 雙相容，僅在戰鬥且無覆蓋面板時運作）：
+  - 常駐滑鼠微視差（`Yaw ±3.5°`、`Pitch ±2°`、`位移 ±0.03m`）。
+  - 按住**滑鼠右鍵或 `W` 鍵**平滑抬頭環顧（`Pitch -24°`、`Yaw ±14°`，放開約 `0.35s` 回正），期間自動暫停 `BattlePresenter3D` 3D 射線防誤觸；左下角顯示不擋點擊的淡灰提示 `按住右鍵 / W 抬頭環顧`。
+  - 戰鬥關鍵微運鏡：`PlayShowdownFocus(isCrit)`（開牌微推 `0.12m`＋暴擊 `0.18s` 震鏡）、`PlayDamageShake`（扣血震鏡）、`PlayBossGlance`（Boss 能力微抬頭 `5°` / `0.35s`）。
+- **13 造型桌前道具擺件與 2D 雙向聯動**（[TableItemProps3D.cs](Assets/Scripts/3D/TableItemProps3D.cs)）：
+  - 依實際背包 13 種 `ItemType` 動態顯示對應低多邊形幾何造型與色系（空槽嚴格 `SetActive(false)` 隱藏）；2D 按鈕懸停同步抬升 `+0.035m`、緩慢旋轉並亮金環；3D 擺件懸停同步高亮左下對應 2D 按鈕與右側 `BattleInspectorPanel`；道具消耗時播 `0.25s` 上浮縮小動畫。
+- **建置工具（已整併為精簡雙選單）**（[Table3DMasterSetupTool.cs](Assets/Scripts/Editor/Table3DMasterSetupTool.cs)）：
+  - `Tools -> Holdem 3D -> 1. Rebuild & Sync SampleScene_3D (All-in-One)`：清除 Missing Script → 還原 v2.0 UI → 依序建置完整 3D 牌桌、透明 HUD、10 根命火蠟燭、Boss「墨」、31°/-45° 運鏡與假體積光錐、2×2 桌前道具與場外 3D 圖鑑展示台（嚴格僅對 `SampleScene_3D.unity` 執行）。
+  - `Tools -> Holdem 3D -> 2. Validate Scene & Missing Scripts`：掃描並清理 Missing Script，遍歷全部 13 種 `ItemType` 驗證 `ItemProp3DFactory` 專屬造型（`isFallback == false`）、材質齊全度與 `ItemPreviewStudio3D`／場景綁定完整性。
+
+### 階段 6/7 補充：共用 3D 道具工廠與大廳「道具圖鑑」3D 旋轉展示台
+- **共用幾何工廠**（[ItemProp3DFactory.cs](Assets/Scripts/3D/ItemProp3DFactory.cs)）：戰鬥牌桌（[TableItemProps3D.cs](Assets/Scripts/3D/TableItemProps3D.cs) ＋ 獨立單格腳本 [TableItemPropSlot3D.cs](Assets/Scripts/3D/TableItemPropSlot3D.cs)）與大廳圖鑑展示台 100% 共用同一套 13 種低多邊形模型與 `Assets/Materials/Table3D/Props/` 材質；未對應 ID 明確回傳 `isFallback = true`。
+- **場外旋轉展示台**（[ItemPreviewStudio3D.cs](Assets/Scripts/3D/ItemPreviewStudio3D.cs) ＋ [ItemPreviewDragHandler.cs](Assets/Scripts/UI/ItemPreviewDragHandler.cs)）：
+  - 置於 `Table3D_Root` 下遠離牌桌座標 `(0, -40, 0)`，使用 `512×512` `Assets/Settings/ItemPreview_RT.renderTexture`、`ItemPreviewCamera`（`FOV = 32°`、`farClipPlane = 8m`、`SetRenderer(1)` 指向 `Holdem3D_Renderer`）與 1 盞無陰影近距局部燈光。
+  - **零戰鬥開銷保護**：預設停用；僅開啟「道具圖鑑」分頁時啟用攝影機與局部燈光，切換分頁、關閉彈窗或進入戰鬥時立刻停用；2D 場景（`SampleScene.unity`）無展示台時自動退回純文字圖鑑清單、絕不報錯。
+  - 支援 `32°/秒` 自動旋轉、滑鼠於預覽窗自由拖曳 360° 檢視，以及角落即時模型防呆標籤（異常時亮紅字 `⚠ 未對應 3D 模型`）。

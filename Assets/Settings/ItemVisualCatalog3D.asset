@@ -1,0 +1,93 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4790326efe0c41e41987b9e49feee633, type: 3}
+  m_Name: ItemVisualCatalog3D
+  m_EditorClassIdentifier: Assembly-CSharp::ItemVisualCatalog3D
+  entries:
+  - itemType: 0
+    displayStyleLabel: "\u758A\u653E\u8C61\u7259\u79D8\u724C"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 1
+    displayStyleLabel: "\u9280\u6846\u51B0\u85CD\u5C0F\u5713\u93E1"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 2
+    displayStyleLabel: "\u8C61\u7259\u53E4\u9285\u704C\u925B\u9AB0"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 3
+    displayStyleLabel: "\u8D64\u7D05\u5C01\u881F\u6728\u67C4\u5370\u7AE0"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 4
+    displayStyleLabel: "\u53E4\u9285\u5713\u9802\u6309\u9234"
+    customModelPrefab: {fileID: 919132149155446097, guid: e5a7789e75af8be4ea93010444daa95b, type: 3}
+    rotationOffset: {x: -90, y: 0, z: -90}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 5
+    displayStyleLabel: "\u6DF1\u9435\u96D9\u81C2\u79FB\u724C\u593E"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 6
+    displayStyleLabel: "\u9280\u7070\u4EA4\u53C9\u96D9\u5203\u526A"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 7
+    displayStyleLabel: "\u6697\u7DCB\u7D05\u8840\u7C89\u7B46\u689D"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 8
+    displayStyleLabel: "\u7F8A\u76AE\u7D19\u6372\u7B52\u8207\u7D05\u7E69"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 9
+    displayStyleLabel: "\u7384\u9ED1\u5E7D\u7D2B\u9B3C\u624B"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 10
+    displayStyleLabel: "\u9ED1\u91D1\u539A\u91CD\u566C\u9B42\u7C4C\u78BC"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 11
+    displayStyleLabel: "\u7D2B\u91D1\u5FAE\u659C\u7578\u5F62\u9B3C\u724C"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1
+  - itemType: 12
+    displayStyleLabel: "\u6DF1\u7D2B\u85CD\u647A\u5E03"
+    customModelPrefab: {fileID: 0}
+    rotationOffset: {x: 0, y: 0, z: 0}
+    positionOffset: {x: 0, y: 0, z: 0}
+    scaleMultiplier: 1

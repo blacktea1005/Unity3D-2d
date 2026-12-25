@@ -232,6 +232,16 @@ public class GameManager : MonoBehaviour
     public event Action<int> OnBossDefeatedEvent;
     public event Action OnStepCompletedEvent;
 
+    // 供 3D 命火蠟燭、Boss 暗影追視與桌前道具擺件無侵入訂閱（2D 版無訂閱者時完全為空操作，不影響 2D）
+    public event Action<int, int, bool> OnPlayerHealthChanged;
+    public event Action<int, int, bool> OnEnemyHealthChanged;
+    public event Action<bool> OnHandRaisedStateChanged;
+    public event Action<EnemyProfile, int> OnBattleEnemyEntered;
+    public event Action<ICardView> OnTrackingGazeLockedChanged;
+    public event Action<IReadOnlyList<ItemInstance>> OnInventoryChanged;
+    public event Action<InspectTargetKind, int> OnInspectHoverChanged;
+    public event Action<int> OnItemSlotConsumed;
+
     public int PlayerHP => playerHP;
     public int MaxPlayerHP => maxPlayerHP;
     public int Gold => gold;
@@ -691,6 +701,8 @@ public class GameManager : MonoBehaviour
         ResetItemTargetState();
         RefreshTopBar();
         RefreshItemBarUI();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
+        OnHandRaisedStateChanged?.Invoke(false);
 
         if (OnRunStartedEvent != null)
         {
@@ -1068,6 +1080,13 @@ public class GameManager : MonoBehaviour
         }
 
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
+        OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, false);
+        OnHandRaisedStateChanged?.Invoke(false);
+        OnBattleEnemyEntered?.Invoke(currentEnemy, inkEncounterCount);
+        OnTrackingGazeLockedChanged?.Invoke(null);
+        OnInventoryChanged?.Invoke(inventory);
+
         bool shouldPlayBossIntro = currentEnemy != null &&
                                    currentEnemy.category == EnemyCategory.Boss &&
                                    currentEnemy.HasIntroDialogue;
@@ -1092,6 +1111,7 @@ public class GameManager : MonoBehaviour
 
         playerHP = Mathf.Clamp(playerHP + delta, 0, maxPlayerHP);
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
 
         if (!isResolvingShowdown && playerHP <= 0)
         {
@@ -1124,6 +1144,7 @@ public class GameManager : MonoBehaviour
         maxPlayerHP = Mathf.Max(1, newMaxHP);
         playerHP = Mathf.Clamp(playerHP, 0, maxPlayerHP);
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
     }
 
     public void ModifyGold(int delta)
@@ -1198,6 +1219,7 @@ public class GameManager : MonoBehaviour
         // 階段 0：清空牌型文字與隱藏／蓋回場上舊牌，鎖定牌桌操作（避免 Boss 開場字幕與發牌前洩漏資訊）
         isPlayerTurn = false;
         isResolvingShowdown = false;
+        OnTrackingGazeLockedChanged?.Invoke(null);
         ResetItemTargetState();
         SetTieDecisionPanelVisible(false);
         SetItemOverflowPanelVisible(false);
@@ -1263,6 +1285,7 @@ public class GameManager : MonoBehaviour
             currentStake = baseDamage;
             isRaisedThisHand = false;
         }
+        OnHandRaisedStateChanged?.Invoke(isRaisedThisHand);
 
         // 先在邏輯層決定本手「墨蝕／追視」與首手「致幻」目標（尚未套用到畫面，確保全程 0 幀洩漏）
         List<ICardView> affectedAbilityViews = new List<ICardView>(4);
@@ -1584,6 +1607,7 @@ public class GameManager : MonoBehaviour
 
         isRaisedThisHand = true;
         currentStake = raisedDamage;
+        OnHandRaisedStateChanged?.Invoke(true);
         table3DController?.TriggerBossAbilityPulse();
         string foeName = currentEnemy != null ? currentEnemy.displayName : "墨";
         return $"{foeName}把籌碼推向桌心：「這一手我加注到 {currentStake} 血——不敢跟，就棄牌吧。」";
@@ -1684,6 +1708,7 @@ public class GameManager : MonoBehaviour
                     communitySlots[lockIdx].IsLocked = true;
                     ICardView cv = GetCommunityCardView(lockIdx);
                     if (cv != null) outAffectedViews?.Add(cv);
+                    OnTrackingGazeLockedChanged?.Invoke(cv);
                     triggeredAbility = true;
                     logs.Add($"{foeName}發動【追視】，鎖定了第 {lockIdx + 1} 張公開牌。");
                 }
@@ -1802,6 +1827,14 @@ public class GameManager : MonoBehaviour
     #endregion
 
     #region 7-Item Interactive Flow
+
+    /// <summary>
+    /// 供 3D 桌前迷你道具擺件點擊時直接觸發對應道具格（與點擊左下 2D 道具按鈕完全等價）。
+    /// </summary>
+    public void TriggerItemSlotFrom3D(int slotIndex)
+    {
+        OnItemSlotClicked(slotIndex);
+    }
 
     private void OnItemSlotClicked(int slotIndex)
     {
@@ -2034,10 +2067,12 @@ public class GameManager : MonoBehaviour
             tookDamageThisBattle = true;
             table3DController?.TriggerPlayerDamagePulse();
             RefreshTopBar();
+            OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
         }
 
         soulPactDamageBonusActive = true;
         blockPreShowdownEnemyAbilityThisHand = true;
+        OnItemSlotConsumed?.Invoke(slotIndex);
         inventory.RemoveAt(slotIndex);
         itemsUsedThisBattle++;
 
@@ -2193,6 +2228,7 @@ public class GameManager : MonoBehaviour
                     }
                 }
 
+                OnItemSlotConsumed?.Invoke(slotIndex);
                 inventory.RemoveAt(slotIndex);
                 itemsUsedThisBattle++;
                 UpdatePlayerHandRankPreview();
@@ -2317,6 +2353,7 @@ public class GameManager : MonoBehaviour
             }
         }
 
+        OnItemSlotConsumed?.Invoke(slotIndex);
         inventory.RemoveAt(slotIndex);
         itemsUsedThisBattle++;
         RefreshAllCommunityCardUIs();
@@ -2407,6 +2444,7 @@ public class GameManager : MonoBehaviour
             bonusNote = "（強化：本手你喊加注獲勝時額外 +1 傷！）";
         }
 
+        OnItemSlotConsumed?.Invoke(slotIndex);
         inventory.RemoveAt(slotIndex);
         itemsUsedThisBattle++;
         string revealText = revealedNames.Count > 0 ? $"窺見墨的手牌：{string.Join("、", revealedNames)}" : "已鎖定對手底牌情報";
@@ -3164,6 +3202,7 @@ public class GameManager : MonoBehaviour
         // 首次點選 +1/-1 時即消耗該道具
         if (!inkClothConsumed && pendingItemSlotIndex >= 0 && pendingItemSlotIndex < inventory.Count)
         {
+            OnItemSlotConsumed?.Invoke(pendingItemSlotIndex);
             inventory.RemoveAt(pendingItemSlotIndex);
             itemsUsedThisBattle++;
             pendingItemSlotIndex = -1;
@@ -3212,6 +3251,7 @@ public class GameManager : MonoBehaviour
     {
         if (pendingItemSlotIndex >= 0 && pendingItemSlotIndex < inventory.Count)
         {
+            OnItemSlotConsumed?.Invoke(pendingItemSlotIndex);
             inventory.RemoveAt(pendingItemSlotIndex);
             itemsUsedThisBattle++;
         }
@@ -3426,6 +3466,8 @@ public class GameManager : MonoBehaviour
 
     private void RefreshItemBarUI()
     {
+        OnInventoryChanged?.Invoke(inventory);
+
         if (itemSlotButtons == null || itemSlotTexts == null)
         {
             return;
@@ -3475,6 +3517,7 @@ public class GameManager : MonoBehaviour
         isRaisedThisHand = true;
         playerRaisedThisHand = true;
         currentStake = raisedDamage;
+        OnHandRaisedStateChanged?.Invoke(true);
         uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
         uiManager?.UpdatePhaseMsg($"你主動加注！本手賭注升至 {currentStake} 血（單手雙方合計限加注一次）。");
         UpdateInteractionStates();
@@ -3511,6 +3554,9 @@ public class GameManager : MonoBehaviour
         }
         table3DController?.TriggerPlayerDamagePulse();
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
+        OnHandRaisedStateChanged?.Invoke(false);
+        OnTrackingGazeLockedChanged?.Invoke(null);
 
         if (playerHP <= 0)
         {
@@ -3792,6 +3838,7 @@ public class GameManager : MonoBehaviour
             if (debtCollectorBonus > 0) resolvedLogs.Add("債主追殺+1傷");
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             RefreshTopBar();
+            OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
 
             string enchSuffix = resolvedLogs.Count > 0 ? $"｜{string.Join("、", resolvedLogs)}" : string.Empty;
             resolvedHeadline = $"你 -{bossDmg} HP（祭壇禁弱牌）";
@@ -3898,6 +3945,8 @@ public class GameManager : MonoBehaviour
             bossLostThisHand = true;
             table3DController?.TriggerBossDamagePulse();
             uiManager?.UpdateBossHP(bossHP, bossMaxHP);
+            OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, true);
+            OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
 
             resolvedHeadline = string.IsNullOrEmpty(critShortTag)
                 ? $"{foeName} -{finalDamage} HP！"
@@ -3930,6 +3979,7 @@ public class GameManager : MonoBehaviour
             if (debtCollectorBonus > 0) resolvedLogs.Add("債主追殺+1傷");
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             RefreshTopBar();
+            OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
 
             string detailBonus = resolvedLogs.Count > 0 ? $"｜{string.Join("、", resolvedLogs)}" : string.Empty;
             resolvedHeadline = $"你 -{bossDmg} HP";
@@ -3946,6 +3996,7 @@ public class GameManager : MonoBehaviour
             consecutiveShowdownWinsThisBattle = 0;
             activeTieBonusThisHand = TieBonusType.None;
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
+            OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
             string detailBonus = resolvedLogs.Count > 0 ? $"｜{string.Join("、", resolvedLogs)}" : string.Empty;
             resolvedHeadline = "雙方平手！不扣血";
             resolvedDetail = $"雙方皆為 {playerResult.GetRankNameTW()}{detailBonus}";
@@ -3977,6 +4028,9 @@ public class GameManager : MonoBehaviour
         {
             yield return new WaitForSeconds(showdownResultDelay);
         }
+
+        OnHandRaisedStateChanged?.Invoke(false);
+        OnTrackingGazeLockedChanged?.Invoke(null);
 
         // 5-1. 若玩家贏下「平手加倍」局，立即結算對應獎勵（可能觸發背包溢出框）
         if (bossLostThisHand && activeTieBonusThisHand != TieBonusType.None)
@@ -4630,6 +4684,8 @@ public class GameManager : MonoBehaviour
 
         RefreshTopBar();
         uiManager?.UpdateBossHP(bossHP, bossMaxHP);
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
+        OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, true);
         RefreshBattleInspector();
         Debug.Log($"[DemoHotkey F8] 戰鬥演示補給：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}、敵方 {bossHP}/{bossMaxHP} HP。");
     }
@@ -4642,6 +4698,7 @@ public class GameManager : MonoBehaviour
         playerHP = maxPlayerHP;
         ModifyGold(20);
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
         Debug.Log($"[DemoHotkey F8] 地圖／地點演示補給：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}。");
     }
 
@@ -4686,6 +4743,8 @@ public class GameManager : MonoBehaviour
         ResetItemTargetState();
         RefreshTopBar();
         RefreshItemBarUI();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
+        OnHandRaisedStateChanged?.Invoke(false);
     }
 
     /// <summary>
@@ -4695,9 +4754,9 @@ public class GameManager : MonoBehaviour
     {
         StopBattleRoutineIfRunning();
 
-        if (battlePresenterSource is BattlePresenter2D presenter2D)
+        if (BattlePresenter != null)
         {
-            presenter2D.AbortAllPresentationsForDemo();
+            BattlePresenter.AbortAllPresentationsForDemo();
         }
         else if (battlePresenterSource != null)
         {
@@ -4752,6 +4811,8 @@ public class GameManager : MonoBehaviour
 
         RefreshTopBar();
         RefreshItemBarUI();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
+        OnHandRaisedStateChanged?.Invoke(false);
         Debug.Log($"[DemoHotkey F9] 已整備終戰狀態：玩家 {playerHP}/{maxPlayerHP} HP、金幣 {gold}、背包含墨的擦拭布。");
     }
 
@@ -4798,7 +4859,7 @@ public class GameManager : MonoBehaviour
             return false;
         }
 
-        bool presenterBusy = battlePresenterSource is BattlePresenter2D presenter2D && presenter2D.IsBlockingInteraction;
+        bool presenterBusy = BattlePresenter != null && BattlePresenter.IsBlockingInteraction;
         if (isPresenting ||
             isResolvingShowdown ||
             battleRoutine != null ||
@@ -4855,9 +4916,13 @@ public class GameManager : MonoBehaviour
         HasPausedRun = false;
 
         RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
         if (uiManager.IsBattleActive)
         {
             SyncAllCardBackStyles();
+            OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, false);
+            OnHandRaisedStateChanged?.Invoke(isRaisedThisHand);
+            OnInventoryChanged?.Invoke(inventory);
             UpdateInteractionStates();
             RefreshBattleInspector();
         }
@@ -4878,6 +4943,18 @@ public class GameManager : MonoBehaviour
         {
             for (int i = 0; i < playerCardUIs.Length; i++) playerCardUIs[i]?.ApplyCardBackStyle(style);
         }
+        if (bossCard3Ds != null)
+        {
+            for (int i = 0; i < bossCard3Ds.Length; i++) bossCard3Ds[i]?.ApplyCardBackStyle(style);
+        }
+        if (communityCard3Ds != null)
+        {
+            for (int i = 0; i < communityCard3Ds.Length; i++) communityCard3Ds[i]?.ApplyCardBackStyle(style);
+        }
+        if (playerCard3Ds != null)
+        {
+            for (int i = 0; i < playerCard3Ds.Length; i++) playerCard3Ds[i]?.ApplyCardBackStyle(style);
+        }
     }
 
     #endregion
@@ -4888,6 +4965,7 @@ public class GameManager : MonoBehaviour
     {
         hoveredInspectKind = kind;
         hoveredInspectIndex = index;
+        OnInspectHoverChanged?.Invoke(kind, index);
         RefreshBattleInspector();
     }
 
@@ -4897,6 +4975,7 @@ public class GameManager : MonoBehaviour
         {
             hoveredInspectKind = InspectTargetKind.None;
             hoveredInspectIndex = -1;
+            OnInspectHoverChanged?.Invoke(InspectTargetKind.None, -1);
             RefreshBattleInspector();
         }
     }

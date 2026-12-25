@@ -29,6 +29,17 @@ namespace HoldemRoguelike.EditorTools
         [MenuItem("Tools/Holdem UI/Build BattlePanel", priority = 20)]
         public static void BuildBattlePanel()
         {
+            string activePath = UnityEngine.SceneManagement.SceneManager.GetActiveScene().path;
+            if (activePath.EndsWith("SampleScene_3D.unity") || activePath.EndsWith("SampleScene.unity"))
+            {
+                EditorUtility.DisplayDialog(
+                    "已阻擋舊版 v1.0 白盒重建工具",
+                    "此工具為早期 v1.0 戰鬥面板白盒腳本，執行會覆寫並遺失 v2.0 與 3D 透明 HUD 綁定！\n\n" +
+                    "• 3D 場景（SampleScene_3D）請改用：Tools -> Holdem 3D -> 0. One-Click Repair & Sync All 3D Scene",
+                    "了解");
+                return;
+            }
+
             GameObject battlePanel = FindSceneObjectByName(BattlePanelName);
             if (battlePanel == null)
             {

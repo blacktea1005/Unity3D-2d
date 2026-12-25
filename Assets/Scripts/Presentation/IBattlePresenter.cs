@@ -8,6 +8,12 @@ using System.Collections.Generic;
 /// </summary>
 public interface IBattlePresenter
 {
+    /// <summary>目前是否有進行中的演出序列、結算橫幅或 Boss 字幕條（供 CanPauseToLobby 防呆使用）。</summary>
+    bool IsBlockingInteraction { get; }
+
+    /// <summary>立即中斷所有進行中的演出協程並關閉結算橫幅／字幕條（供 F9 演示跳轉與返回大廳安全收尾）。</summary>
+    void AbortAllPresentationsForDemo();
+
     /// <summary>Boss 登場美術與對話過場演出（2D 為同場景疊層，階段 6 可由 3D 鏡頭替換）。</summary>
     IEnumerator PlayBossIntroSequence(EnemyProfile profile, int playerHP, int bossHP);
 

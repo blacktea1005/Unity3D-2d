@@ -46,6 +46,18 @@ namespace HoldemRoguelike.EditorTools
         [MenuItem("Tools/Holdem UI/Build TopBar_HUD + Remaining 5 Panels", priority = 21)]
         public static void BuildTopBarAndRemainingPanels()
         {
+            string activePath = SceneManager.GetActiveScene().path;
+            if (activePath.EndsWith("SampleScene_3D.unity") || activePath.EndsWith("SampleScene.unity"))
+            {
+                EditorUtility.DisplayDialog(
+                    "已阻擋舊版 v1.0 白盒重建工具",
+                    "此工具為早期 v1.0 白盒建置腳本，執行會將主選單覆寫回舊版「暗黑德州撲克肉鴿／4・6・8 層」畫面！\n\n" +
+                    "• 3D 場景（SampleScene_3D）請改用：Tools -> Holdem 3D -> 0. One-Click Repair & Sync All 3D Scene\n" +
+                    "• 2D 場景（SampleScene）請勿再覆寫封存版。",
+                    "了解");
+                return;
+            }
+
             string[] targetNames =
             {
                 "TopBar_HUD", "ShopPanel", "MapPanel", "EventPanel", "StartMenuPanel", "ResultPanel"

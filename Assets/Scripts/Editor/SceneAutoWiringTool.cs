@@ -34,6 +34,28 @@ namespace HoldemRoguelike.EditorTools
         [MenuItem("Tools/Holdem UI/Auto-Setup InkCloth Panel & Wire All Managers", priority = 1)]
         public static void AutoSetupAndWireAll()
         {
+            RunAutoSetupForCurrentScene(allowOn3DScene: false);
+        }
+
+        /// <summary>
+        /// 供 Table3DMasterSetupTool 一鍵修復工具在 SampleScene_3D 上還原 v2.0 UI 與所有 Manager 參照（完畢後再串接 3D 管線）。
+        /// </summary>
+        internal static bool RunAutoSetupForCurrentScene(bool allowOn3DScene)
+        {
+            Scene activeScene = SceneManager.GetActiveScene();
+            bool is3DScene = activeScene.path.EndsWith("SampleScene_3D.unity") ||
+                             Object.FindFirstObjectByType<Table3DLayoutRef>() != null;
+            if (is3DScene && !allowOn3DScene)
+            {
+                EditorUtility.DisplayDialog(
+                    "目前開啟的是 3D 場景（SampleScene_3D）",
+                    "「Tools -> Holdem UI -> Auto-Setup」僅供原 2D 場景 SampleScene 使用，避免將 3D 透明戰鬥 HUD 覆寫回 2D 座標。\n\n" +
+                    "若要一鍵修復或完整同步 SampleScene_3D 的 v2.0 UI、Missing Script 與全部 3D 牌桌系統，請改用：\n" +
+                    "• Tools -> Holdem 3D -> 1. Rebuild & Sync SampleScene_3D (All-in-One)",
+                    "了解");
+                return false;
+            }
+
             GameObject battlePanel = FindSceneObjectByName("BattlePanel");
             GameObject gameManagersObj = FindSceneObjectByName("GameManagers");
 
@@ -41,9 +63,9 @@ namespace HoldemRoguelike.EditorTools
             {
                 EditorUtility.DisplayDialog(
                     "找不到必要場景物件",
-                    "請確認已開啟 MainGameScene，且場景中存在 BattlePanel 與 GameManagers。",
+                    "請確認已開啟正確場景，且場景中存在 BattlePanel 與 GameManagers。",
                     "確定");
-                return;
+                return false;
             }
 
             // 同步正式 Product Name（Unity API）
@@ -157,6 +179,8 @@ namespace HoldemRoguelike.EditorTools
             {
                 Debug.Log("[SceneAutoWiringTool] 完成！已同步《開牌之前》步驟 19（右側純資料情報欄 BattleInspectorPanel、輕量底部 BossSubtitleBar、IBattlePresenter 與 4 支 Manager 綁定）！請按 Ctrl+S 儲存場景。");
             }
+
+            return true;
         }
 
         [MenuItem("Tools/Holdem UI/Reset Boss Intro Seen Flags", priority = 2)]

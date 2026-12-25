@@ -83,6 +83,22 @@ public class UIManager : MonoBehaviour
     [SerializeField] private Color activeTabColor = new Color(0.76f, 0.48f, 0.16f, 1f);
     [SerializeField] private Color inactiveTabColor = new Color(0.20f, 0.23f, 0.30f, 1f);
 
+    [Header("3D Item Codex Preview Studio (Optional - Auto-Hides in 2D)")]
+    [SerializeField] private ItemPreviewStudio3D itemPreviewStudio;
+    [SerializeField] private GameObject itemsCodex3DContainer;
+    [SerializeField] private GameObject itemsCatalogLegacyScrollView;
+    [SerializeField] private RawImage itemPreviewRawImage;
+    [SerializeField] private TMP_Text itemPreviewStatusText;
+    [SerializeField] private TMP_Text itemCodexTitleText;
+    [SerializeField] private TMP_Text itemCodexMetaText;
+    [SerializeField] private TMP_Text itemCodexDetailText;
+    [SerializeField] private Button[] itemCodexEntryButtons = new Button[0];
+    [SerializeField] private Color codexSelectedBtnColor = new Color(0.50f, 0.36f, 0.14f, 1f);
+    [SerializeField] private Color codexNormalBtnColor = new Color(0.14f, 0.17f, 0.23f, 0.96f);
+
+    private List<ItemDefinition> cachedCodexDefinitions;
+    private int selectedCodexIndex;
+
     [Header("Shared Picker Panels (Wave 2)")]
     [SerializeField] private GameObject suitPickerPanel;
     [SerializeField] private TMP_Text suitPickerTitleText;
@@ -240,6 +256,18 @@ public class UIManager : MonoBehaviour
             tabItemsButton.onClick.AddListener(() => SwitchRulesTab(1));
         }
 
+        if (itemCodexEntryButtons != null)
+        {
+            for (int i = 0; i < itemCodexEntryButtons.Length; i++)
+            {
+                int capturedIdx = i;
+                if (itemCodexEntryButtons[i] != null)
+                {
+                    itemCodexEntryButtons[i].onClick.AddListener(() => SelectCodexItem(capturedIdx));
+                }
+            }
+        }
+
         if (suitSpadesButton != null) suitSpadesButton.onClick.AddListener(() => HandleSuitPicked(Suit.Spades));
         if (suitHeartsButton != null) suitHeartsButton.onClick.AddListener(() => HandleSuitPicked(Suit.Hearts));
         if (suitDiamondsButton != null) suitDiamondsButton.onClick.AddListener(() => HandleSuitPicked(Suit.Diamonds));
@@ -308,6 +336,14 @@ public class UIManager : MonoBehaviour
         if (rulesCloseButton != null) rulesCloseButton.onClick.RemoveListener(HideRulesPopup);
         if (tabRulesButton != null) tabRulesButton.onClick.RemoveAllListeners();
         if (tabItemsButton != null) tabItemsButton.onClick.RemoveAllListeners();
+        if (itemCodexEntryButtons != null)
+        {
+            for (int i = 0; i < itemCodexEntryButtons.Length; i++)
+            {
+                if (itemCodexEntryButtons[i] != null) itemCodexEntryButtons[i].onClick.RemoveAllListeners();
+            }
+        }
+        if (itemPreviewStudio != null) itemPreviewStudio.SetStudioActive(false);
 
         if (suitSpadesButton != null) suitSpadesButton.onClick.RemoveAllListeners();
         if (suitHeartsButton != null) suitHeartsButton.onClick.RemoveAllListeners();
@@ -938,11 +974,141 @@ public class UIManager : MonoBehaviour
 
         if (showItems)
         {
-            RefreshItemsCatalogText();
+            bool use3DCodex = itemPreviewStudio != null && itemsCodex3DContainer != null;
+            if (itemsCodex3DContainer != null) itemsCodex3DContainer.SetActive(use3DCodex);
+            if (itemsCatalogLegacyScrollView != null) itemsCatalogLegacyScrollView.SetActive(!use3DCodex);
+
+            if (use3DCodex)
+            {
+                if (itemPreviewRawImage != null && itemPreviewStudio.TargetRenderTexture != null)
+                {
+                    itemPreviewRawImage.texture = itemPreviewStudio.TargetRenderTexture;
+                }
+                itemPreviewStudio.SetStudioActive(true);
+                EnsureCodexDefinitionsLoaded();
+                RefreshCodexEntryButtonLabels();
+                SelectCodexItem(selectedCodexIndex);
+            }
+            else
+            {
+                if (itemPreviewStudio != null) itemPreviewStudio.SetStudioActive(false);
+                RefreshItemsCatalogText();
+            }
         }
-        else if (rulesContentText != null)
+        else
         {
-            rulesContentText.text = ShortDeckRulesText;
+            if (itemPreviewStudio != null)
+            {
+                itemPreviewStudio.SetStudioActive(false);
+            }
+            if (rulesContentText != null)
+            {
+                rulesContentText.text = ShortDeckRulesText;
+            }
+        }
+    }
+
+    private void EnsureCodexDefinitionsLoaded()
+    {
+        if (cachedCodexDefinitions == null || cachedCodexDefinitions.Count == 0)
+        {
+            cachedCodexDefinitions = ItemData.GetAllDefinitions();
+        }
+    }
+
+    private void RefreshCodexEntryButtonLabels()
+    {
+        if (itemCodexEntryButtons == null || cachedCodexDefinitions == null) return;
+
+        for (int i = 0; i < itemCodexEntryButtons.Length; i++)
+        {
+            Button btn = itemCodexEntryButtons[i];
+            if (btn == null) continue;
+
+            bool hasDef = i < cachedCodexDefinitions.Count;
+            btn.gameObject.SetActive(hasDef);
+            if (!hasDef) continue;
+
+            ItemDefinition def = cachedCodexDefinitions[i];
+            TMP_Text label = btn.GetComponentInChildren<TMP_Text>(true);
+            if (label != null)
+            {
+                string tierTag = def.Tier switch
+                {
+                    ItemTier.T1_Common => "<color=#A8B8CC>[T1]</color>",
+                    ItemTier.T2_Rare => "<color=#7CC8FF>[T2]</color>",
+                    ItemTier.T3_Epic => "<color=#D49BFF>[T3]</color>",
+                    ItemTier.BossDrop => "<color=#FFD26A>[Boss]</color>",
+                    _ => ""
+                };
+                label.text = $"{tierTag} {def.Name}";
+            }
+        }
+    }
+
+    public void SelectCodexItem(int index)
+    {
+        EnsureCodexDefinitionsLoaded();
+        if (cachedCodexDefinitions == null || cachedCodexDefinitions.Count == 0) return;
+
+        selectedCodexIndex = Mathf.Clamp(index, 0, cachedCodexDefinitions.Count - 1);
+        ItemDefinition def = cachedCodexDefinitions[selectedCodexIndex];
+
+        if (itemCodexEntryButtons != null)
+        {
+            for (int i = 0; i < itemCodexEntryButtons.Length; i++)
+            {
+                Button btn = itemCodexEntryButtons[i];
+                if (btn == null || btn.targetGraphic == null) continue;
+                btn.targetGraphic.color = (i == selectedCodexIndex) ? codexSelectedBtnColor : codexNormalBtnColor;
+            }
+        }
+
+        if (itemCodexTitleText != null)
+        {
+            itemCodexTitleText.text = def.Name;
+        }
+
+        if (itemCodexMetaText != null)
+        {
+            string priceInfo = def.IsCommonShopItem
+                ? $"{ItemData.GetTierLabel(def.Tier)}｜商店售價 {def.price} 金｜出售 {Mathf.Max(1, def.price / 2)} 金"
+                : $"{ItemData.GetTierLabel(def.Tier)}｜不可上架（出售 {Mathf.Max(1, def.price / 2)} 金）";
+            itemCodexMetaText.text = priceInfo;
+        }
+
+        if (itemCodexDetailText != null)
+        {
+            itemCodexDetailText.text =
+                $"<color=#FFD26A><b>【基礎效果】</b></color>\n{def.Description}\n\n" +
+                $"<color=#7CC8FF><b>【鐵匠強化（+）】</b></color>\n{def.UpgradedDescription}\n\n" +
+                $"<size=86%><color=#9AA4B4>牌面烙印速查（手牌持有生效・棄牌不觸發）：血契回血／鍍金給金／重擊+2傷／暗眼偷看敵牌</color></size>";
+        }
+
+        if (itemPreviewStudio != null)
+        {
+            bool ok = itemPreviewStudio.ShowItem(def.Type, out bool isFallback, out bool isCustomModel, out string shapeLabel);
+            if (itemPreviewStatusText != null)
+            {
+                if (ok && !isFallback)
+                {
+                    if (isCustomModel)
+                    {
+                        itemPreviewStatusText.text = $"[3D 模型] {shapeLabel}";
+                        itemPreviewStatusText.color = new Color(0.55f, 0.91f, 0.71f, 0.96f);
+                    }
+                    else
+                    {
+                        itemPreviewStatusText.text = $"[幾何墊檔] {shapeLabel}";
+                        itemPreviewStatusText.color = new Color(0.84f, 0.78f, 0.62f, 0.85f);
+                    }
+                }
+                else
+                {
+                    itemPreviewStatusText.text = "⚠ 未對應 3D 模型";
+                    itemPreviewStatusText.color = new Color(1.0f, 0.34f, 0.34f, 1f);
+                }
+            }
         }
     }
 
@@ -994,6 +1160,11 @@ public class UIManager : MonoBehaviour
 
     public void HideRulesPopup()
     {
+        if (itemPreviewStudio != null)
+        {
+            itemPreviewStudio.SetStudioActive(false);
+        }
+
         if (rulesPopupPanel != null)
         {
             rulesPopupPanel.SetActive(false);
@@ -1285,8 +1456,8 @@ public class UIManager : MonoBehaviour
         }
 
         string stakeLabel = isRaised
-            ? $"<color=#FF6B6B><size=72%>本手賭注（已加注！）</size>\n<size=140%><b>{stake} 血</b></size></color>"
-            : $"<size=72%>本手賭注</size>\n<size=135%><b>{stake} 血</b></size>";
+            ? $"<color=#FF9E8A><size=96%><b>本手賭注（已加注！）</b></size></color>\n<color=#FF5252><size=138%><b>{stake} 血</b></size></color>"
+            : $"<color=#F6E7C8><size=96%><b>本手賭注</b></size></color>\n<color=#FFD76B><size=135%><b>{stake} 血</b></size></color>";
 
         betStakeText.text = string.IsNullOrWhiteSpace(bonusNote)
             ? stakeLabel

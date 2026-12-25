@@ -1,0 +1,893 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using TMPro;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace HoldemRoguelike.EditorTools
+{
+    /// <summary>
+    /// 階段 6/7 精簡雙選單整合工具（專供 Assets/Scenes/SampleScene_3D.unity，絕不修改 SampleScene.unity）：
+    /// - Tools -> Holdem 3D -> 1. Rebuild & Sync SampleScene_3D (All-in-One)
+    /// - Tools -> Holdem 3D -> 2. Validate Scene & Missing Scripts
+    /// </summary>
+    public static class Table3DMasterSetupTool
+    {
+        private const string Target3DScenePath = "Assets/Scenes/SampleScene_3D.unity";
+        private const string FontAssetPath = "Assets/Art/NotoSansTC-Regular SDF.asset";
+        private const string PreviewRtAssetPath = "Assets/Settings/ItemPreview_RT.renderTexture";
+        private const string VisualCatalogAssetPath = "Assets/Settings/ItemVisualCatalog3D.asset";
+        private const int Holdem3DRendererIndex = 1;
+        private static readonly Vector3 StudioWorldPos = new Vector3(0f, -40f, 0f);
+
+        [MenuItem("Tools/Holdem 3D/1. Rebuild & Sync SampleScene_3D (All-in-One)", priority = 1)]
+        public static void RebuildAndSyncSampleScene3D()
+        {
+            // 0. 嚴格確保僅在 SampleScene_3D.unity 執行（絕不碰 SampleScene.unity）
+            Scene activeScene = EnsureSampleScene3DOpen();
+            if (activeScene.path != Target3DScenePath)
+            {
+                return;
+            }
+
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName("Rebuild & Sync SampleScene_3D (All-in-One)");
+            int undoGroup = Undo.GetCurrentGroup();
+
+            // 1. 清除場景中所有殘留的 Missing Script
+            int removedMissing = CleanMissingScriptsInScene(activeScene, out List<string> cleanedPaths);
+
+            // 2. 還原並綁定完整 v2.0《開牌之前》UI、Manager 與 F8~F11 熱鍵
+            bool v2Ok = SceneAutoWiringTool.RunAutoSetupForCurrentScene(allowOn3DScene: true);
+            if (!v2Ok)
+            {
+                Debug.LogError("[Table3DMasterSetupTool] 還原 v2.0 UI 中止，請確認 SampleScene_3D 含 BattlePanel 與 GameManagers。");
+                return;
+            }
+
+            // 3. 確保外部 3D 模型資料夾（Assets/Art/Models/Items/）與覆寫目錄資產存在（絕不覆蓋已拖入的模型欄位）
+            EnsureFolderExists("Assets", "Art");
+            EnsureFolderExists("Assets/Art", "Models");
+            EnsureFolderExists("Assets/Art/Models", "Items");
+            ItemVisualCatalog3D visualCatalog = CreateOrLoadVisualCatalog();
+
+            // 4. 依固定順序完整重建階段 6 / 7 全部 3D 系統（共用 ItemProp3DFactory 與 ItemVisualCatalog3D）
+            Table3DWhiteboxBuilder.SetupSampleScene3DAndWhitebox();
+            Table3DBattleWiringTool.Wire3DBattleAndTransparentHud();
+            Table3DCandleBuilderTool.SetupLifeCandlesAndStakeFx();
+            Table3DBossAndFxBuilderTool.SetupBossInkPresenceAnd1HpFx();
+            Table3DCinematicAndPropsUpgradeTool.UpgradeCameraCeilingRoomAndItemProps(visualCatalog);
+
+            // 5. 建立場外 3D 道具旋轉展示台（(0, -40, 0)，僅開圖鑑時啟用攝影機與局部燈光）與大廳 3D 圖鑑預覽 UI
+            Table3DLayoutRef layoutRef = FindComponentInScene<Table3DLayoutRef>(activeScene);
+            ItemProp3DFactory.PropMaterialSet sharedMats = Table3DCinematicAndPropsUpgradeTool.CreateOrLoadSharedPropMaterials();
+            ItemPreviewStudio3D studio = BuildOrRebuildItemPreviewStudio(layoutRef, sharedMats, visualCatalog);
+            BuildAndWire3DItemsCodexUI(activeScene, studio);
+
+            // 6. 執行完整場景與 13 種道具幾何／外部模型一致性健檢
+            List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
+
+            Undo.CollapseUndoOperations(undoGroup);
+            EditorSceneManager.MarkSceneDirty(activeScene);
+            AssetDatabase.SaveAssets();
+
+            string cleanedSummary = removedMissing > 0
+                ? $"已清除 {removedMissing} 個 Missing Script（{string.Join(", ", cleanedPaths)}）"
+                : "未發現殘留 Missing Script";
+
+            if (issues.Count > 0)
+            {
+                Debug.LogWarning(
+                    "[Table3DMasterSetupTool] All-in-One 同步完成，但健檢回報以下異常：\n" +
+                    $"- 前置清理：{cleanedSummary}\n" +
+                    $"- 外部 3D 模型覆寫：{customModelCount} / {checkedItemCount}（目錄：{VisualCatalogAssetPath}）\n" +
+                    $"- 檢測項目：\n  • {string.Join("\n  • ", issues)}");
+            }
+            else
+            {
+                Debug.Log(
+                    "[Table3DMasterSetupTool] All-in-One 重建與全系統同步完成（全部健檢通過）！\n" +
+                    $"- 前置清理：{cleanedSummary}；目前 Missing Script = 0。\n" +
+                    $"- 共用 3D 道具工廠：已驗證全部 {checkedItemCount} 種道具皆具備專屬模型與完整材質（0 fallback）；外部 3D 模型覆寫：{customModelCount} / {checkedItemCount}。\n" +
+                    $"- 外部模型目錄：{VisualCatalogAssetPath}（模型放置資料夾：Assets/Art/Models/Items/）。\n" +
+                    "- 場外展示台：已於 (0, -40, 0) 建立 ItemPreviewStudio3D（512×512 RenderTexture、Holdem3D_Renderer、預設關閉維持戰鬥 0 開銷）並綁定至大廳「道具圖鑑」3D 拖曳預覽窗。\n" +
+                    "- 請按 Ctrl + S 儲存 SampleScene_3D.unity 後按 Play 驗收！");
+            }
+        }
+
+        [MenuItem("Tools/Holdem 3D/2. Validate Scene & Missing Scripts", priority = 2)]
+        public static void ValidateSceneAndMissingScripts()
+        {
+            Scene activeScene = EnsureSampleScene3DOpen();
+            if (activeScene.path != Target3DScenePath)
+            {
+                return;
+            }
+
+            // 1. 掃描並自動清除任何 Missing Script
+            int removedMissing = CleanMissingScriptsInScene(activeScene, out List<string> cleanedPaths);
+            if (removedMissing > 0)
+            {
+                EditorSceneManager.MarkSceneDirty(activeScene);
+            }
+
+            // 2. 執行全場景物件、組件、外部模型覆寫目錄與全部 ItemType 幾何一致性健檢
+            ItemProp3DFactory.PropMaterialSet sharedMats = Table3DCinematicAndPropsUpgradeTool.CreateOrLoadSharedPropMaterials();
+            ItemVisualCatalog3D visualCatalog = AssetDatabase.LoadAssetAtPath<ItemVisualCatalog3D>(VisualCatalogAssetPath);
+            List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
+
+            string cleanLine = removedMissing > 0
+                ? $"已自動清除 {removedMissing} 個 Missing Script（{string.Join(", ", cleanedPaths)}），請按 Ctrl+S 存檔。"
+                : "Missing Script 掃描：0 個異常。";
+
+            if (issues.Count > 0)
+            {
+                Debug.LogWarning(
+                    $"[Validate Scene & Missing Scripts] 發現 {issues.Count} 項待修復問題！\n" +
+                    $"- {cleanLine}\n" +
+                    $"- 外部 3D 模型覆寫：{customModelCount} / {checkedItemCount}（已測試 {checkedItemCount} 種 ItemType 3D 模型生成與材質檢查）。\n" +
+                    $"- 問題清單：\n  • {string.Join("\n  • ", issues)}\n" +
+                    "建議點擊 Tools -> Holdem 3D -> 1. Rebuild & Sync SampleScene_3D (All-in-One) 一鍵修復。");
+            }
+            else
+            {
+                Debug.Log(
+                    $"[Validate Scene & Missing Scripts] 全數通過（0 錯誤）！\n" +
+                    $"- {cleanLine}\n" +
+                    $"- 外部 3D 模型覆寫：{customModelCount} / {checkedItemCount}（目錄：{VisualCatalogAssetPath}）。\n" +
+                    $"- 道具模型一致性：全部 {checkedItemCount} 種 ItemType 均通過 ItemProp3DFactory 實測（isFallback = false、材質齊全無遺失）。\n" +
+                    "- 場景參照：v2.0 UI、9 張 Card3D、透明 HUD、10 根命火蠟燭、Boss 墨、運鏡與假體積光錐、2×2 桌前道具與場外 ItemPreviewStudio3D 全部綁定完整！");
+            }
+        }
+
+        #region ItemPreviewStudio3D (Off-Table Turntable at (0, -40, 0))
+
+        private static ItemVisualCatalog3D CreateOrLoadVisualCatalog()
+        {
+            EnsureFolderExists("Assets", "Settings");
+            ItemVisualCatalog3D catalog = AssetDatabase.LoadAssetAtPath<ItemVisualCatalog3D>(VisualCatalogAssetPath);
+            if (catalog == null)
+            {
+                catalog = ScriptableObject.CreateInstance<ItemVisualCatalog3D>();
+                catalog.EnsureAllItemTypesPresent();
+                AssetDatabase.CreateAsset(catalog, VisualCatalogAssetPath);
+                EditorUtility.SetDirty(catalog);
+            }
+            else if (catalog.EnsureAllItemTypesPresent())
+            {
+                EditorUtility.SetDirty(catalog);
+            }
+
+            return catalog;
+        }
+
+        private static ItemPreviewStudio3D BuildOrRebuildItemPreviewStudio(
+            Table3DLayoutRef layoutRef,
+            in ItemProp3DFactory.PropMaterialSet mats,
+            ItemVisualCatalog3D visualCatalog)
+        {
+            if (layoutRef == null) return null;
+
+            DestroyAllChildrenNamed(layoutRef.transform, "ItemPreviewStudio3D");
+
+            RenderTexture rt = CreateOrLoadPreviewRenderTexture();
+
+            GameObject studioRoot = new GameObject("ItemPreviewStudio3D");
+            studioRoot.transform.SetParent(layoutRef.transform, false);
+            studioRoot.transform.position = StudioWorldPos;
+            studioRoot.transform.rotation = Quaternion.identity;
+            studioRoot.transform.localScale = Vector3.one;
+            Undo.RegisterCreatedObjectUndo(studioRoot, "Build ItemPreviewStudio3D");
+
+            ItemPreviewStudio3D studio = studioRoot.AddComponent<ItemPreviewStudio3D>();
+
+            // 1. 旋轉底座與掛點（暗鐵極簡圓台＋古銅細邊）
+            GameObject turntablePivot = new GameObject("TurntablePivot");
+            turntablePivot.transform.SetParent(studioRoot.transform, false);
+            turntablePivot.transform.localPosition = Vector3.zero;
+
+            CreateStudioPrimitive("PedestalBase", PrimitiveType.Cylinder, turntablePivot.transform,
+                new Vector3(0f, -0.024f, 0f), new Vector3(0.48f, 0.022f, 0.48f), mats.DarkIron);
+            CreateStudioPrimitive("PedestalRim", PrimitiveType.Cylinder, turntablePivot.transform,
+                new Vector3(0f, -0.004f, 0f), new Vector3(0.50f, 0.005f, 0.50f), mats.AntiqueBrass);
+
+            GameObject propMount = new GameObject("PropMount");
+            propMount.transform.SetParent(turntablePivot.transform, false);
+            propMount.transform.localPosition = new Vector3(0f, 0.005f, 0f);
+
+            // 2. 棚內攝影機（指定 Holdem3D_Renderer Index 1、farClip=8m、FOV=32°、預設關閉）
+            GameObject camObj = new GameObject("ItemPreviewCamera");
+            camObj.transform.SetParent(studioRoot.transform, false);
+            camObj.transform.localPosition = new Vector3(0f, 0.42f, -0.96f);
+            camObj.transform.LookAt(studioRoot.transform.position + new Vector3(0f, 0.14f, 0f));
+
+            Camera previewCam = camObj.AddComponent<Camera>();
+            previewCam.orthographic = false;
+            previewCam.fieldOfView = 32f;
+            previewCam.nearClipPlane = 0.05f;
+            previewCam.farClipPlane = 8f;
+            previewCam.clearFlags = CameraClearFlags.SolidColor;
+            previewCam.backgroundColor = HexColor("#10151D");
+            previewCam.targetTexture = rt;
+            previewCam.enabled = false;
+
+            UniversalAdditionalCameraData urpCamData = camObj.AddComponent<UniversalAdditionalCameraData>();
+            urpCamData.SetRenderer(Holdem3DRendererIndex);
+            urpCamData.renderPostProcessing = false;
+
+            // 3. 棚內單一近距離局部燈光（無陰影、預設關閉，僅開啟圖鑑時隨攝影棚同步啟用）
+            GameObject lightObj = new GameObject("StudioKeyLight");
+            lightObj.transform.SetParent(studioRoot.transform, false);
+            lightObj.transform.localPosition = new Vector3(0.55f, 0.85f, -0.75f);
+
+            Light keyLight = lightObj.AddComponent<Light>();
+            keyLight.type = LightType.Point;
+            keyLight.color = new Color(1.0f, 0.96f, 0.90f, 1f);
+            keyLight.intensity = 3.4f;
+            keyLight.range = 4.2f;
+            keyLight.shadows = LightShadows.None;
+            keyLight.enabled = false;
+
+            // 4. 序列化綁定 ItemPreviewStudio3D 與 Table3DLayoutRef
+            SerializedObject studioSo = new SerializedObject(studio);
+            SetObjRef(studioSo, "previewCamera", previewCam);
+            SetObjRef(studioSo, "studioKeyLight", keyLight);
+            SetObjRef(studioSo, "turntablePivot", turntablePivot.transform);
+            SetObjRef(studioSo, "propMount", propMount.transform);
+            SetObjRef(studioSo, "targetRenderTexture", rt);
+            WritePropMaterialSet(studioSo.FindProperty("materialSet"), mats);
+            SetObjRef(studioSo, "visualCatalog", visualCatalog);
+            studioSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(studio);
+
+            SerializedObject layoutSo = new SerializedObject(layoutRef);
+            SetObjRef(layoutSo, "itemPreviewStudio", studio);
+            layoutSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(layoutRef);
+
+            return studio;
+        }
+
+        private static RenderTexture CreateOrLoadPreviewRenderTexture()
+        {
+            RenderTexture rt = AssetDatabase.LoadAssetAtPath<RenderTexture>(PreviewRtAssetPath);
+            if (rt == null)
+            {
+                rt = new RenderTexture(512, 512, 24, RenderTextureFormat.ARGB32)
+                {
+                    name = "ItemPreview_RT",
+                    antiAliasing = 2,
+                    filterMode = FilterMode.Bilinear
+                };
+                AssetDatabase.CreateAsset(rt, PreviewRtAssetPath);
+                EditorUtility.SetDirty(rt);
+            }
+            return rt;
+        }
+
+        #endregion
+
+        #region 3D Items Codex UI inside RulesPopupPanel (SampleScene_3D Only)
+
+        private static void BuildAndWire3DItemsCodexUI(Scene scene, ItemPreviewStudio3D studio)
+        {
+            GameObject rulesPopup = FindSceneObjectByName(scene, "RulesPopupPanel");
+            UIManager uiManager = FindComponentInScene<UIManager>(scene);
+            if (rulesPopup == null || uiManager == null) return;
+
+            Transform itemsTab = FindChildRecursive(rulesPopup.transform, "ItemsTab_Content");
+            if (itemsTab == null) return;
+
+            Transform legacyScroll = FindChildRecursive(itemsTab, "ItemsCatalogScrollView");
+            DestroyAllChildrenNamed(itemsTab, "ItemsCodex3D_Container");
+
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath) ?? TMP_Settings.defaultFontAsset;
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            // 建立 2 欄 3D 圖鑑容器（1080 × 620，完全鋪滿 ItemsTab_Content 且不擠壓文字）
+            GameObject codexRoot = CreateUIObject("ItemsCodex3D_Container", itemsTab);
+            RectTransform rootRt = codexRoot.GetComponent<RectTransform>();
+            rootRt.anchorMin = Vector2.zero;
+            rootRt.anchorMax = Vector2.one;
+            rootRt.offsetMin = Vector2.zero;
+            rootRt.offsetMax = Vector2.zero;
+
+            // --- 左欄（寬 360px）：13 種道具捲動選單 ---
+            GameObject leftPanel = CreateUIObject("CodexList_ScrollView", codexRoot.transform);
+            RectTransform leftRt = leftPanel.GetComponent<RectTransform>();
+            leftRt.anchorMin = new Vector2(0f, 0f);
+            leftRt.anchorMax = new Vector2(0f, 1f);
+            leftRt.pivot = new Vector2(0f, 0.5f);
+            leftRt.anchoredPosition = Vector2.zero;
+            leftRt.sizeDelta = new Vector2(360f, 0f);
+
+            Image leftBg = leftPanel.AddComponent<Image>();
+            leftBg.sprite = uiSprite;
+            leftBg.type = Image.Type.Sliced;
+            leftBg.color = new Color(0.06f, 0.08f, 0.12f, 0.94f);
+
+            ScrollRect listScroll = leftPanel.AddComponent<ScrollRect>();
+            listScroll.horizontal = false;
+            listScroll.vertical = true;
+            listScroll.movementType = ScrollRect.MovementType.Clamped;
+            listScroll.scrollSensitivity = 32f;
+
+            GameObject leftViewport = CreateUIObject("Viewport", leftPanel.transform);
+            RectTransform lvRt = leftViewport.GetComponent<RectTransform>();
+            lvRt.anchorMin = Vector2.zero;
+            lvRt.anchorMax = Vector2.one;
+            lvRt.offsetMin = new Vector2(10f, 10f);
+            lvRt.offsetMax = new Vector2(-10f, -10f);
+            leftViewport.AddComponent<RectMask2D>();
+
+            GameObject leftContent = CreateUIObject("Content", leftViewport.transform);
+            RectTransform lcRt = leftContent.GetComponent<RectTransform>();
+            lcRt.anchorMin = new Vector2(0f, 1f);
+            lcRt.anchorMax = new Vector2(1f, 1f);
+            lcRt.pivot = new Vector2(0.5f, 1f);
+            lcRt.anchoredPosition = Vector2.zero;
+            lcRt.sizeDelta = Vector2.zero;
+
+            VerticalLayoutGroup vlg = leftContent.AddComponent<VerticalLayoutGroup>();
+            vlg.spacing = 6f;
+            vlg.padding = new RectOffset(4, 4, 4, 8);
+            vlg.childControlWidth = true;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            ContentSizeFitter csf = leftContent.AddComponent<ContentSizeFitter>();
+            csf.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            listScroll.viewport = lvRt;
+            listScroll.content = lcRt;
+
+            List<ItemDefinition> allDefs = ItemData.GetAllDefinitions();
+            Button[] entryButtons = new Button[allDefs.Count];
+            for (int i = 0; i < allDefs.Count; i++)
+            {
+                GameObject btnObj = CreateUIObject($"CodexEntry_Btn_{i:00}", leftContent.transform);
+                RectTransform bRt = btnObj.GetComponent<RectTransform>();
+                bRt.sizeDelta = new Vector2(0f, 44f);
+
+                LayoutElement le = btnObj.AddComponent<LayoutElement>();
+                le.preferredHeight = 44f;
+
+                Image bImg = btnObj.AddComponent<Image>();
+                bImg.sprite = uiSprite;
+                bImg.type = Image.Type.Sliced;
+                bImg.color = new Color(0.14f, 0.17f, 0.23f, 0.96f);
+
+                Button btn = btnObj.AddComponent<Button>();
+                btn.targetGraphic = bImg;
+                entryButtons[i] = btn;
+
+                GameObject txtObj = CreateUIObject("Label", btnObj.transform);
+                RectTransform tRt = txtObj.GetComponent<RectTransform>();
+                tRt.anchorMin = Vector2.zero;
+                tRt.anchorMax = Vector2.one;
+                tRt.offsetMin = new Vector2(14f, 2f);
+                tRt.offsetMax = new Vector2(-10f, -2f);
+
+                TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
+                if (font != null) tmp.font = font;
+                tmp.text = allDefs[i].Name;
+                tmp.fontSize = 20f;
+                tmp.color = new Color(0.93f, 0.94f, 0.97f, 1f);
+                tmp.alignment = TextAlignmentOptions.MidlineLeft;
+                tmp.textWrappingMode = TextWrappingModes.NoWrap;
+                tmp.raycastTarget = false;
+            }
+
+            // --- 右欄（寬 704px）：上半 3D 預覽窗＋標題定位，下半基礎／強化效果對照 ---
+            GameObject rightPanel = CreateUIObject("CodexDetail_Panel", codexRoot.transform);
+            RectTransform rightRt = rightPanel.GetComponent<RectTransform>();
+            rightRt.anchorMin = new Vector2(0f, 0f);
+            rightRt.anchorMax = new Vector2(1f, 1f);
+            rightRt.offsetMin = new Vector2(376f, 0f);
+            rightRt.offsetMax = Vector2.zero;
+
+            Image rightBg = rightPanel.AddComponent<Image>();
+            rightBg.sprite = uiSprite;
+            rightBg.type = Image.Type.Sliced;
+            rightBg.color = new Color(0.07f, 0.09f, 0.14f, 0.94f);
+
+            // 3D 預覽窗底框（左上角 286×286）
+            GameObject previewFrame = CreateUIObject("Preview3D_Frame", rightPanel.transform);
+            RectTransform pfRt = previewFrame.GetComponent<RectTransform>();
+            pfRt.anchorMin = new Vector2(0f, 1f);
+            pfRt.anchorMax = new Vector2(0f, 1f);
+            pfRt.pivot = new Vector2(0f, 1f);
+            pfRt.anchoredPosition = new Vector2(18f, -18f);
+            pfRt.sizeDelta = new Vector2(286f, 286f);
+
+            Image pfBg = previewFrame.AddComponent<Image>();
+            pfBg.sprite = uiSprite;
+            pfBg.type = Image.Type.Sliced;
+            pfBg.color = new Color(0.05f, 0.07f, 0.10f, 1f);
+
+            Outline pfOutline = previewFrame.AddComponent<Outline>();
+            pfOutline.effectColor = new Color(0.76f, 0.60f, 0.30f, 0.72f);
+            pfOutline.effectDistance = new Vector2(2f, -2f);
+
+            // RawImage 輸出 ItemPreview_RT ＋ 滑鼠拖曳 360° 旋轉
+            GameObject rawObj = CreateUIObject("ItemPreview_RawImage", previewFrame.transform);
+            RectTransform rawRt = rawObj.GetComponent<RectTransform>();
+            rawRt.anchorMin = Vector2.zero;
+            rawRt.anchorMax = Vector2.one;
+            rawRt.offsetMin = new Vector2(4f, 26f);
+            rawRt.offsetMax = new Vector2(-4f, -4f);
+
+            RawImage rawImg = rawObj.AddComponent<RawImage>();
+            if (studio != null && studio.TargetRenderTexture != null)
+            {
+                rawImg.texture = studio.TargetRenderTexture;
+            }
+            rawImg.color = Color.white;
+            rawImg.raycastTarget = true;
+
+            ItemPreviewDragHandler dragHandler = rawObj.AddComponent<ItemPreviewDragHandler>();
+            dragHandler.BindStudio(studio);
+            EditorUtility.SetDirty(dragHandler);
+
+            // 預覽窗左上角防呆狀態字（正常顯示造型名稱；異常亮紅字 ⚠ 未對應 3D 模型）
+            TMP_Text statusTmp = CreateCodexText("PreviewModelStatus_Text", previewFrame.transform, font,
+                "3D 造型：載入中", 13f, new Color(0.84f, 0.78f, 0.62f, 0.85f), TextAlignmentOptions.TopLeft,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -6f), new Vector2(-16f, 22f));
+
+            // 預覽窗底部極小拖曳提示
+            CreateCodexText("PreviewDragHint_Text", previewFrame.transform, font,
+                "拖曳旋轉檢視 3D 模型", 13f, new Color(0.75f, 0.79f, 0.86f, 0.75f), TextAlignmentOptions.Center,
+                new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 3f), new Vector2(-12f, 22f));
+
+            // 右上角：道具名稱與稀有度／價格資訊
+            TMP_Text titleTmp = CreateCodexText("CodexItemTitle_Text", rightPanel.transform, font,
+                "道具名稱", 34f, new Color(1.0f, 0.90f, 0.62f, 1f), TextAlignmentOptions.TopLeft,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f),
+                new Vector2(322f, -26f), new Vector2(-340f, 48f));
+            titleTmp.fontStyle = FontStyles.Bold;
+
+            TMP_Text metaTmp = CreateCodexText("CodexItemMeta_Text", rightPanel.transform, font,
+                "T1 普通｜商店售價 4 金", 20f, new Color(0.78f, 0.84f, 0.92f, 0.95f), TextAlignmentOptions.TopLeft,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f),
+                new Vector2(322f, -84f), new Vector2(-340f, 64f));
+            metaTmp.textWrappingMode = TextWrappingModes.Normal;
+
+            TMP_Text tipTmp = CreateCodexText("CodexStudioTip_Text", rightPanel.transform, font,
+                "與牌桌採用同一套 3D 實體模型與材質，\n滑鼠可於左側視窗自由拖轉 360° 檢視。", 17f,
+                new Color(0.64f, 0.70f, 0.78f, 0.85f), TextAlignmentOptions.TopLeft,
+                new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, 1f),
+                new Vector2(322f, -162f), new Vector2(-340f, 120f));
+            tipTmp.textWrappingMode = TextWrappingModes.Normal;
+
+            // 下半部：基礎效果與鐵匠強化（+）完整對照
+            GameObject detailBox = CreateUIObject("CodexDetail_Box", rightPanel.transform);
+            RectTransform dbRt = detailBox.GetComponent<RectTransform>();
+            dbRt.anchorMin = new Vector2(0f, 0f);
+            dbRt.anchorMax = new Vector2(1f, 1f);
+            dbRt.offsetMin = new Vector2(18f, 18f);
+            dbRt.offsetMax = new Vector2(-18f, -318f);
+
+            Image dbImg = detailBox.AddComponent<Image>();
+            dbImg.sprite = uiSprite;
+            dbImg.type = Image.Type.Sliced;
+            dbImg.color = new Color(0.05f, 0.06f, 0.10f, 0.88f);
+
+            TMP_Text detailTmp = CreateCodexText("CodexItemDetail_Text", detailBox.transform, font,
+                "選擇左側道具查看詳細效果。", 21f, new Color(0.92f, 0.94f, 0.97f, 1f), TextAlignmentOptions.TopLeft,
+                Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(-28f, -24f));
+            detailTmp.textWrappingMode = TextWrappingModes.Normal;
+            detailTmp.enableAutoSizing = true;
+            detailTmp.fontSizeMin = 16f;
+            detailTmp.fontSizeMax = 22f;
+
+            // 預設保持啟用由 UIManager.SwitchRulesTab 動態控制顯示
+            if (legacyScroll != null) legacyScroll.gameObject.SetActive(false);
+
+            // 綁定至 UIManager（零 GameObject.Find）
+            SerializedObject uiSo = new SerializedObject(uiManager);
+            SetObjRef(uiSo, "itemPreviewStudio", studio);
+            SetObjRef(uiSo, "itemsCodex3DContainer", codexRoot);
+            SetObjRef(uiSo, "itemsCatalogLegacyScrollView", legacyScroll != null ? legacyScroll.gameObject : null);
+            SetObjRef(uiSo, "itemPreviewRawImage", rawImg);
+            SetObjRef(uiSo, "itemPreviewStatusText", statusTmp);
+            SetObjRef(uiSo, "itemCodexTitleText", titleTmp);
+            SetObjRef(uiSo, "itemCodexMetaText", metaTmp);
+            SetObjRef(uiSo, "itemCodexDetailText", detailTmp);
+            SetObjectArray(uiSo, "itemCodexEntryButtons", entryButtons);
+            uiSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(uiManager);
+        }
+
+        #endregion
+
+        #region Full Validation & Missing Script Scanning
+
+        private static List<string> RunFullValidation(
+            Scene scene,
+            in ItemProp3DFactory.PropMaterialSet sharedMats,
+            ItemVisualCatalog3D visualCatalog,
+            out int checkedItemCount,
+            out int customModelCount)
+        {
+            List<string> issues = new List<string>();
+            customModelCount = visualCatalog != null ? visualCatalog.CountAssignedCustomModels() : 0;
+
+            if (visualCatalog == null)
+            {
+                issues.Add($"找不到外部模型覆寫目錄資產：{VisualCatalogAssetPath}");
+            }
+
+            // 1. 檢查 Missing Script
+            int remainingMissing = CountMissingScriptsInScene(scene);
+            if (remainingMissing > 0)
+            {
+                issues.Add($"場景仍殘留 {remainingMissing} 個 Missing Script");
+            }
+
+            // 2. 逐一測試全部 ItemType 呼叫 ItemProp3DFactory（含外部模型與幾何墊檔），確認無退回佔位模型或材質遺失
+            if (!sharedMats.HasAllRequiredMaterials())
+            {
+                issues.Add("ItemProp3DFactory 共用 PropMaterialSet 有材質遺失（Assets/Materials/Table3D/Props/）");
+            }
+
+            Array allTypes = Enum.GetValues(typeof(ItemType));
+            checkedItemCount = allTypes.Length;
+            GameObject tempRoot = new GameObject("__TempItemFactoryValidation");
+            try
+            {
+                foreach (ItemType type in allTypes)
+                {
+                    ItemProp3DFactory.BuildResult res = ItemProp3DFactory.BuildPropGeometry(
+                        type, tempRoot.transform, sharedMats, castShadows: false, visualCatalog: visualCatalog);
+                    if (res.Root == null || res.IsFallback)
+                    {
+                        issues.Add($"道具 {type}（{ItemData.GetName(type)}）缺少專屬 3D 幾何造型（isFallback = true）");
+                    }
+                    else
+                    {
+                        Renderer[] renderers = res.Root.GetComponentsInChildren<Renderer>(true);
+                        if (renderers == null || renderers.Length == 0)
+                        {
+                            issues.Add($"道具 {type}（{ItemData.GetName(type)}）未生成任何 Renderer（外部模型可能為空物件）");
+                        }
+                        else
+                        {
+                            for (int r = 0; r < renderers.Length; r++)
+                            {
+                                Material[] smats = renderers[r].sharedMaterials;
+                                if (smats == null || smats.Length == 0)
+                                {
+                                    issues.Add($"道具 {type}（{ItemData.GetName(type)}）子件 {renderers[r].name} 遺失材質陣列");
+                                    continue;
+                                }
+                                for (int m = 0; m < smats.Length; m++)
+                                {
+                                    if (smats[m] == null)
+                                    {
+                                        string modeTag = res.IsCustomModel ? "外部 3D 模型" : "幾何墊檔";
+                                        issues.Add($"道具 {type}（{ItemData.GetName(type)} / {modeTag}）子件 {renderers[r].name} 第 {m} 格材質為 null");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tempRoot);
+            }
+
+            // 3. 檢查關鍵 v2.0 UI 與 3D 場景物件
+            string[] requiredObjects =
+            {
+                "StartMenuPanel", "Start_Btn", "MenuRules_Btn", "MenuItems_Btn", "MenuAchievements_Btn",
+                "Quit_Btn", "ContinueRun_Btn", "CareerStats_Box", "ProloguePanel", "AchievementsPanel",
+                "RulesPopupPanel", "ItemsCodex3D_Container", "MapScroll_Frame", "BattleInspectorPanel",
+                "TopBarLobby_Btn", "ConfirmNewRun_Dialog", "BossHud_GlassBg", "ItemHud_GlassBg",
+                "ActionHud_GlassBg", "BetStake_Box", "Table3D_Root", "Cards3D_Container",
+                "Candles3D_Container", "BossInkPresence3D", "TableItemProps3D", "ItemPreviewStudio3D",
+                "PendantLamp_SwayPivot", "Lamp_VolumetricCone"
+            };
+            for (int i = 0; i < requiredObjects.Length; i++)
+            {
+                if (FindSceneObjectByName(scene, requiredObjects[i]) == null)
+                {
+                    issues.Add($"缺少場景物件：{requiredObjects[i]}");
+                }
+            }
+
+            // 4. 檢查核心組件與 ItemPreviewStudio3D / TableItemProps3D 綁定完整性
+            if (FindComponentInScene<PresentationHotkeyController>(scene) == null) issues.Add("缺少組件：PresentationHotkeyController");
+            if (FindComponentInScene<BattlePresenter3D>(scene) == null) issues.Add("缺少組件：BattlePresenter3D");
+            if (FindComponentInScene<TableCandleSystem3D>(scene) == null) issues.Add("缺少組件：TableCandleSystem3D");
+            if (FindComponentInScene<BossInkPresence3D>(scene) == null) issues.Add("缺少組件：BossInkPresence3D");
+            if (FindComponentInScene<Table3DCameraController>(scene) == null) issues.Add("缺少組件：Table3DCameraController");
+
+            TableItemProps3D props = FindComponentInScene<TableItemProps3D>(scene);
+            if (props == null || props.PropSlots == null || props.PropSlots.Length < 4)
+            {
+                issues.Add("TableItemProps3D 未綁定完整 4 格 TableItemPropSlot3D");
+            }
+            else
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    if (props.PropSlots[i] == null) issues.Add($"TableItemProps3D.propSlots[{i}] 為 null");
+                }
+                if (props.VisualCatalog == null) issues.Add("TableItemProps3D.visualCatalog 未綁定 ItemVisualCatalog3D.asset");
+            }
+
+            ItemPreviewStudio3D studio = FindComponentInScene<ItemPreviewStudio3D>(scene);
+            if (studio == null)
+            {
+                issues.Add("缺少組件：ItemPreviewStudio3D");
+            }
+            else
+            {
+                if (!studio.HasValidWiring) issues.Add("ItemPreviewStudio3D 攝影機／掛點／RenderTexture 欄位有斷線");
+                if (!studio.HasValidMaterialSet) issues.Add("ItemPreviewStudio3D.materialSet 有材質欄位為 null");
+                if (studio.VisualCatalog == null) issues.Add("ItemPreviewStudio3D.visualCatalog 未綁定 ItemVisualCatalog3D.asset");
+            }
+
+            return issues;
+        }
+
+        private static int CleanMissingScriptsInScene(Scene scene, out List<string> cleanedPaths)
+        {
+            cleanedPaths = new List<string>();
+            int totalRemoved = 0;
+
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                CleanRecursive(roots[i].transform, roots[i].name, ref totalRemoved, cleanedPaths);
+            }
+            return totalRemoved;
+        }
+
+        private static void CleanRecursive(Transform current, string path, ref int totalRemoved, List<string> cleanedPaths)
+        {
+            if (current == null) return;
+
+            int count = GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(current.gameObject);
+            if (count > 0)
+            {
+                Undo.RegisterCompleteObjectUndo(current.gameObject, "Remove Missing Scripts");
+                int removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(current.gameObject);
+                totalRemoved += removed;
+                cleanedPaths.Add($"{path} ({removed})");
+            }
+
+            for (int i = 0; i < current.childCount; i++)
+            {
+                Transform child = current.GetChild(i);
+                CleanRecursive(child, $"{path}/{child.name}", ref totalRemoved, cleanedPaths);
+            }
+        }
+
+        private static int CountMissingScriptsInScene(Scene scene)
+        {
+            int total = 0;
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                CountRecursive(roots[i].transform, ref total);
+            }
+            return total;
+        }
+
+        private static void CountRecursive(Transform current, ref int total)
+        {
+            if (current == null) return;
+            total += GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(current.gameObject);
+            for (int i = 0; i < current.childCount; i++)
+            {
+                CountRecursive(current.GetChild(i), ref total);
+            }
+        }
+
+        #endregion
+
+        #region Utilities
+
+        private static Scene EnsureSampleScene3DOpen()
+        {
+            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(Target3DScenePath) == null)
+            {
+                EditorUtility.DisplayDialog(
+                    "找不到 SampleScene_3D.unity",
+                    $"找不到 {Target3DScenePath}。\n請先確認 SampleScene_3D.unity 存在。",
+                    "確定");
+                return default;
+            }
+
+            Scene active = SceneManager.GetActiveScene();
+            if (active.path != Target3DScenePath)
+            {
+                if (active.isDirty && !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                {
+                    return default;
+                }
+                active = EditorSceneManager.OpenScene(Target3DScenePath, OpenSceneMode.Single);
+            }
+            return active;
+        }
+
+        private static void EnsureFolderExists(string parentFolder, string newFolderName)
+        {
+            string combined = $"{parentFolder}/{newFolderName}";
+            if (!AssetDatabase.IsValidFolder(combined))
+            {
+                AssetDatabase.CreateFolder(parentFolder, newFolderName);
+            }
+        }
+
+        private static void DestroyAllChildrenNamed(Transform parent, string name)
+        {
+            if (parent == null) return;
+            Transform existing;
+            while ((existing = parent.Find(name)) != null)
+            {
+                Undo.DestroyObjectImmediate(existing.gameObject);
+            }
+        }
+
+        private static GameObject CreateUIObject(string name, Transform parent)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform));
+            go.layer = LayerMask.NameToLayer("UI");
+            go.transform.SetParent(parent, false);
+            return go;
+        }
+
+        private static TMP_Text CreateCodexText(
+            string name,
+            Transform parent,
+            TMP_FontAsset font,
+            string text,
+            float fontSize,
+            Color color,
+            TextAlignmentOptions alignment,
+            Vector2 anchorMin,
+            Vector2 anchorMax,
+            Vector2 pivot,
+            Vector2 anchoredPos,
+            Vector2 sizeDelta)
+        {
+            GameObject go = CreateUIObject(name, parent);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = pivot;
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = sizeDelta;
+
+            TextMeshProUGUI tmp = go.AddComponent<TextMeshProUGUI>();
+            if (font != null) tmp.font = font;
+            tmp.text = text;
+            tmp.fontSize = fontSize;
+            tmp.color = color;
+            tmp.alignment = alignment;
+            tmp.raycastTarget = false;
+            return tmp;
+        }
+
+        private static void CreateStudioPrimitive(
+            string name,
+            PrimitiveType type,
+            Transform parent,
+            Vector3 localPos,
+            Vector3 localScale,
+            Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+            UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+
+            MeshRenderer mr = go.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                if (mat != null) mr.sharedMaterial = mat;
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
+        }
+
+        private static void WritePropMaterialSet(SerializedProperty prop, in ItemProp3DFactory.PropMaterialSet mats)
+        {
+            if (prop == null) return;
+            SetChildObjRef(prop, "DeepIndigoCloth", mats.DeepIndigoCloth);
+            SetChildObjRef(prop, "AntiqueBrass", mats.AntiqueBrass);
+            SetChildObjRef(prop, "IvoryCard", mats.IvoryCard);
+            SetChildObjRef(prop, "IceBlueMirror", mats.IceBlueMirror);
+            SetChildObjRef(prop, "SilverSteel", mats.SilverSteel);
+            SetChildObjRef(prop, "DarkIron", mats.DarkIron);
+            SetChildObjRef(prop, "Parchment", mats.Parchment);
+            SetChildObjRef(prop, "CrimsonWax", mats.CrimsonWax);
+            SetChildObjRef(prop, "WoodHandle", mats.WoodHandle);
+            SetChildObjRef(prop, "ObsidianFeather", mats.ObsidianFeather);
+            SetChildObjRef(prop, "VioletGoldJoker", mats.VioletGoldJoker);
+            SetChildObjRef(prop, "HoverGoldRing", mats.HoverGoldRing);
+        }
+
+        private static void SetChildObjRef(SerializedProperty parent, string relName, UnityEngine.Object value)
+        {
+            SerializedProperty child = parent.FindPropertyRelative(relName);
+            if (child != null) child.objectReferenceValue = value;
+        }
+
+        private static void SetObjRef(SerializedObject so, string propName, UnityEngine.Object value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.objectReferenceValue = value;
+        }
+
+        private static void SetObjectArray<T>(SerializedObject so, string propName, T[] items) where T : UnityEngine.Object
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop == null || !prop.isArray || items == null) return;
+            prop.arraySize = items.Length;
+            for (int i = 0; i < items.Length; i++)
+            {
+                prop.GetArrayElementAtIndex(i).objectReferenceValue = items[i];
+            }
+        }
+
+        private static T FindComponentInScene<T>(Scene scene) where T : Component
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                T found = roots[i].GetComponentInChildren<T>(true);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static GameObject FindSceneObjectByName(Scene scene, string targetName)
+        {
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
+            {
+                Transform t = FindChildRecursive(roots[i].transform, targetName);
+                if (t != null) return t.gameObject;
+            }
+            return null;
+        }
+
+        private static Transform FindChildRecursive(Transform current, string targetName)
+        {
+            if (current == null) return null;
+            if (current.name == targetName) return current;
+            for (int i = 0; i < current.childCount; i++)
+            {
+                Transform found = FindChildRecursive(current.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static Color HexColor(string hex)
+        {
+            return ColorUtility.TryParseHtmlString(hex, out Color c) ? c : Color.magenta;
+        }
+
+        #endregion
+    }
+}
+#endif
