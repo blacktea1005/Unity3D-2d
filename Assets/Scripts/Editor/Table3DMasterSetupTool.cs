@@ -75,8 +75,14 @@ namespace HoldemRoguelike.EditorTools
             // 5-1. 建立或找回 AudioManager，並從 Assets/Audio/ 自動綁定 11 個 WAV 音效（不使用 Resources.Load）
             BuildOrWireAudioManager(activeScene);
 
-            // 5-2. 套用 3D 暗黑賭桌風格 MapPanel 卷軸底板、四周暗角、頂部標題與右側圖例（僅作用於 SampleScene_3D）
+            // 5-2. 套用 3D 暗黑賭桌風格 MapPanel 羊皮紙底板、節點符號與連線透明度（僅作用於 SampleScene_3D）
             Style3DMapPanelDarkScroll(activeScene);
+
+            // 5-3. 建立極簡音量調節 UI（TopBar_HUD ＋ StartMenuPanel 右上角按鈕與防穿透浮窗）
+            AudioVolumeHudController volumeHud = BuildAndWireAudioVolumeHud(activeScene);
+
+            // 5-4. 設定主選單 3D 活背景（半透明暗角遮罩 ＋ CanvasGroup ＋ 坐上牌桌一鏡到底運鏡綁定）
+            Style3DStartMenuLiveBackdrop(activeScene, volumeHud);
 
             // 6. 執行完整場景與 13 種道具幾何／外部模型一致性健檢
             List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
@@ -541,14 +547,35 @@ namespace HoldemRoguelike.EditorTools
                 rootObj = audioMgr.gameObject;
             }
 
-            AudioSource ambientSrc = EnsureChildAudioSource(rootObj.transform, "Ambient_AudioSource", loop: true);
-            AudioSource sfxSrc = EnsureChildAudioSource(rootObj.transform, "Sfx_AudioSource", loop: false);
+            // 清理 AudioManager 根物件上任何誤掛的殘留 AudioSource，確保僅由明確 3 條子音軌發聲
+            AudioSource[] strayRootSources = rootObj.GetComponents<AudioSource>();
+            for (int i = 0; i < strayRootSources.Length; i++)
+            {
+                Undo.DestroyObjectImmediate(strayRootSources[i]);
+            }
+
+            AudioClip bgmClip = LoadAudioClip("BGM_DarkTable");
+            if (bgmClip == null)
+            {
+                bgmClip = LoadAudioClip("amb_dark_table");
+            }
+
+            AudioClip battleAmbClip = LoadAudioClip("Ambient_BattleTable");
+
+            AudioSource ambientSrc = EnsureChildAudioSource(rootObj.transform, "Ambient_AudioSource", loop: true, playOnAwake: true, defaultClip: bgmClip, defaultVolume: 0.40f);
+            AudioSource battleAmbientSrc = EnsureChildAudioSource(rootObj.transform, "BattleAmbient_AudioSource", loop: true, playOnAwake: false, defaultClip: battleAmbClip, defaultVolume: 0f);
+            AudioSource sfxSrc = EnsureChildAudioSource(rootObj.transform, "Sfx_AudioSource", loop: false, playOnAwake: false, defaultClip: null, defaultVolume: 1.0f);
 
             SerializedObject so = new SerializedObject(audioMgr);
             SetObjRef(so, "ambientSource", ambientSrc);
+            SetObjRef(so, "battleAmbientSource", battleAmbientSrc);
             SetObjRef(so, "sfxSource", sfxSrc);
+            SetFloatProp(so, "ambientBaseVolume", 0.40f);
+            SetFloatProp(so, "battleAmbientBaseVolume", 0.35f);
+            SetFloatProp(so, "crossfadeDuration", 1.0f);
 
-            SetObjRef(so, "ambDarkTable", LoadAudioClip("amb_dark_table"));
+            SetObjRef(so, "ambDarkTable", bgmClip);
+            SetObjRef(so, "battleAmbientClip", battleAmbClip);
             SetObjRef(so, "sfxBellChime", LoadAudioClip("sfx_bell_chime"));
             SetObjRef(so, "sfxCandleOut", LoadAudioClip("sfx_candle_out"));
             SetObjRef(so, "sfxCardDeal", LoadAudioClip("sfx_card_deal"));
@@ -565,7 +592,13 @@ namespace HoldemRoguelike.EditorTools
             return audioMgr;
         }
 
-        private static AudioSource EnsureChildAudioSource(Transform parent, string childName, bool loop)
+        private static AudioSource EnsureChildAudioSource(
+            Transform parent,
+            string childName,
+            bool loop,
+            bool playOnAwake,
+            AudioClip defaultClip,
+            float defaultVolume)
         {
             Transform child = parent.Find(childName);
             GameObject go;
@@ -586,9 +619,12 @@ namespace HoldemRoguelike.EditorTools
                 src = Undo.AddComponent<AudioSource>(go);
             }
 
+            Undo.RecordObject(src, $"Configure {childName}");
+            src.clip = defaultClip;
             src.loop = loop;
-            src.playOnAwake = false;
+            src.playOnAwake = playOnAwake;
             src.spatialBlend = 0f;
+            src.volume = defaultVolume;
             EditorUtility.SetDirty(src);
             return src;
         }
@@ -1086,6 +1122,372 @@ namespace HoldemRoguelike.EditorTools
                 mgSo.ApplyModifiedProperties();
                 EditorUtility.SetDirty(mapGen);
             }
+        }
+
+        private static AudioVolumeHudController BuildAndWireAudioVolumeHud(Scene activeScene)
+        {
+            Canvas mainCanvas = FindComponentInScene<Canvas>(activeScene);
+            UIManager uiMgr = FindComponentInScene<UIManager>(activeScene);
+            if (mainCanvas == null || uiMgr == null) return null;
+
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            List<Button> toggleButtons = new List<Button>(2);
+            List<TMP_Text> toggleLabels = new List<TMP_Text>(2);
+
+            // 1. TopBar_HUD 右上角極簡音量按鈕（置於 HorizontalLayoutGroup 最右側，不遮擋規則／返回大廳）
+            GameObject topBar = FindSceneObjectByName(activeScene, "TopBar_HUD");
+            if (topBar != null)
+            {
+                DestroyAllChildrenNamed(topBar.transform, "VolumeToggle_Btn");
+                Button topVolBtn = CreateDarkMiniButton("VolumeToggle_Btn", topBar.transform, "音量", font, uiSprite, 21f, new Vector2(96f, 52f), out TMP_Text topVolLabel);
+                LayoutElement le = topVolBtn.gameObject.AddComponent<LayoutElement>();
+                le.minWidth = 90f;
+                le.preferredWidth = 96f;
+                le.flexibleWidth = 0f;
+                le.preferredHeight = 52f;
+
+                if (topBar.transform is RectTransform topRt)
+                {
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(topRt);
+                }
+
+                toggleButtons.Add(topVolBtn);
+                toggleLabels.Add(topVolLabel);
+            }
+
+            // 2. StartMenuPanel 右上角同步低調音量按鈕（讓玩家在主選單也能即時調整音量）
+            GameObject startMenu = FindSceneObjectByName(activeScene, "StartMenuPanel");
+            if (startMenu != null)
+            {
+                DestroyAllChildrenNamed(startMenu.transform, "MenuVolume_Btn");
+                Button menuVolBtn = CreateDarkMiniButton("MenuVolume_Btn", startMenu.transform, "音量", font, uiSprite, 20f, new Vector2(100f, 44f), out TMP_Text menuVolLabel);
+                RectTransform mRt = menuVolBtn.GetComponent<RectTransform>();
+                mRt.anchorMin = new Vector2(1f, 1f);
+                mRt.anchorMax = new Vector2(1f, 1f);
+                mRt.pivot = new Vector2(1f, 1f);
+                mRt.anchoredPosition = new Vector2(-28f, -24f);
+
+                toggleButtons.Add(menuVolBtn);
+                toggleLabels.Add(menuVolLabel);
+            }
+
+            // 3. 輕量音量浮窗 VolumePopup_Panel（掛於 Canvas 最上層、底板 raycastTarget = true 防止穿透 3D 牌桌）
+            DestroyAllChildrenNamed(mainCanvas.transform, "VolumePopup_Panel");
+            GameObject popup = CreateUIObject("VolumePopup_Panel", mainCanvas.transform);
+            RectTransform popRt = popup.GetComponent<RectTransform>();
+            popRt.anchorMin = new Vector2(1f, 1f);
+            popRt.anchorMax = new Vector2(1f, 1f);
+            popRt.pivot = new Vector2(1f, 1f);
+            popRt.anchoredPosition = new Vector2(-24f, -86f);
+            popRt.sizeDelta = new Vector2(330f, 218f);
+
+            Image popBg = popup.AddComponent<Image>();
+            popBg.sprite = uiSprite;
+            popBg.type = Image.Type.Sliced;
+            popBg.color = new Color(0.082f, 0.072f, 0.076f, 0.96f);
+            popBg.raycastTarget = true;
+
+            Outline popOutline = popup.AddComponent<Outline>();
+            popOutline.effectColor = new Color(0.72f, 0.56f, 0.28f, 0.88f);
+            popOutline.effectDistance = new Vector2(1.8f, -1.8f);
+
+            // 標題與關閉鈕
+            CreateCodexText("VolumeTitle_Text", popup.transform, font, "音量設定", 22f, new Color(0.96f, 0.86f, 0.56f, 1f),
+                TextAlignmentOptions.Left, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18f, -14f), new Vector2(180f, 32f));
+
+            Button closeBtn = CreateDarkMiniButton("CloseVolume_Btn", popup.transform, "×", font, uiSprite, 22f, new Vector2(34f, 32f), out _);
+            RectTransform closeRt = closeBtn.GetComponent<RectTransform>();
+            closeRt.anchorMin = new Vector2(1f, 1f);
+            closeRt.anchorMax = new Vector2(1f, 1f);
+            closeRt.pivot = new Vector2(1f, 1f);
+            closeRt.anchoredPosition = new Vector2(-12f, -12f);
+
+            // 背景音拉桿
+            Slider bgmSlider = CreateVolumeSliderRow(popup.transform, "Bgm", "背景音", -64f, font, uiSprite, out TMP_Text bgmValTmp);
+            // 音效拉桿
+            Slider sfxSlider = CreateVolumeSliderRow(popup.transform, "Sfx", "音效", -114f, font, uiSprite, out TMP_Text sfxValTmp);
+
+            // 一鍵靜音切換鈕
+            Button muteBtn = CreateDarkMiniButton("MuteToggle_Btn", popup.transform, "一鍵靜音", font, uiSprite, 19f, new Vector2(294f, 40f), out TMP_Text muteLabel);
+            RectTransform muteRt = muteBtn.GetComponent<RectTransform>();
+            muteRt.anchorMin = new Vector2(0.5f, 0f);
+            muteRt.anchorMax = new Vector2(0.5f, 0f);
+            muteRt.pivot = new Vector2(0.5f, 0f);
+            muteRt.anchoredPosition = new Vector2(0f, 16f);
+
+            popup.SetActive(false);
+
+            // 將控制器掛於常駐啟用的 UIManager 物件上，確保浮窗關閉時依然能響應按鈕與事件
+            AudioVolumeHudController controller = uiMgr.GetComponent<AudioVolumeHudController>();
+            if (controller == null)
+            {
+                controller = Undo.AddComponent<AudioVolumeHudController>(uiMgr.gameObject);
+            }
+
+            SerializedObject ctrlSo = new SerializedObject(controller);
+            SetObjectArray(ctrlSo, "togglePopupButtons", toggleButtons.ToArray());
+            SetObjectArray(ctrlSo, "toggleButtonLabels", toggleLabels.ToArray());
+            SetObjRef(ctrlSo, "popupRoot", popup);
+            SetObjRef(ctrlSo, "closePopupButton", closeBtn);
+            SetObjRef(ctrlSo, "bgmSlider", bgmSlider);
+            SetObjRef(ctrlSo, "bgmValueText", bgmValTmp);
+            SetObjRef(ctrlSo, "sfxSlider", sfxSlider);
+            SetObjRef(ctrlSo, "sfxValueText", sfxValTmp);
+            SetObjRef(ctrlSo, "muteToggleButton", muteBtn);
+            SetObjRef(ctrlSo, "muteToggleLabel", muteLabel);
+            SetObjRef(ctrlSo, "muteToggleBg", muteBtn.GetComponent<Image>());
+            ctrlSo.ApplyModifiedProperties();
+            EditorUtility.SetDirty(controller);
+
+            // 確保 VolumePopup_Panel 已加入 Table3DCameraController 的阻擋陣列，避免拖曳拉桿時晃動鏡頭
+            Table3DCameraController camCtrl = FindComponentInScene<Table3DCameraController>(activeScene);
+            if (camCtrl != null)
+            {
+                SerializedObject camSo = new SerializedObject(camCtrl);
+                SerializedProperty blockProp = camSo.FindProperty("blockingOverlayPanels");
+                if (blockProp != null && blockProp.isArray)
+                {
+                    bool exists = false;
+                    for (int i = 0; i < blockProp.arraySize; i++)
+                    {
+                        if (blockProp.GetArrayElementAtIndex(i).objectReferenceValue == popup)
+                        {
+                            exists = true;
+                            break;
+                        }
+                    }
+                    if (!exists)
+                    {
+                        int idx = blockProp.arraySize;
+                        blockProp.InsertArrayElementAtIndex(idx);
+                        blockProp.GetArrayElementAtIndex(idx).objectReferenceValue = popup;
+                        camSo.ApplyModifiedProperties();
+                        EditorUtility.SetDirty(camCtrl);
+                    }
+                }
+            }
+
+            return controller;
+        }
+
+        private static Button CreateDarkMiniButton(
+            string name,
+            Transform parent,
+            string label,
+            TMP_FontAsset font,
+            Sprite uiSprite,
+            float fontSize,
+            Vector2 sizeDelta,
+            out TMP_Text labelTmp)
+        {
+            GameObject go = CreateUIObject(name, parent);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.sizeDelta = sizeDelta;
+
+            Image bg = go.AddComponent<Image>();
+            bg.sprite = uiSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = new Color(0.15f, 0.14f, 0.16f, 0.94f);
+            bg.raycastTarget = true;
+
+            Outline outline = go.AddComponent<Outline>();
+            outline.effectColor = new Color(0.68f, 0.56f, 0.34f, 0.78f);
+            outline.effectDistance = new Vector2(1.4f, -1.4f);
+
+            Button btn = go.AddComponent<Button>();
+            ColorBlock colors = btn.colors;
+            colors.highlightedColor = new Color(1.12f, 1.08f, 0.98f, 1f);
+            colors.pressedColor = new Color(0.82f, 0.80f, 0.76f, 1f);
+            btn.colors = colors;
+
+            GameObject txtObj = CreateUIObject("Label_Text", go.transform);
+            RectTransform txtRt = txtObj.GetComponent<RectTransform>();
+            txtRt.anchorMin = Vector2.zero;
+            txtRt.anchorMax = Vector2.one;
+            txtRt.offsetMin = new Vector2(4f, 2f);
+            txtRt.offsetMax = new Vector2(-4f, -2f);
+
+            TextMeshProUGUI tmp = txtObj.AddComponent<TextMeshProUGUI>();
+            if (font != null) tmp.font = font;
+            tmp.text = label;
+            tmp.fontSize = fontSize;
+            tmp.fontStyle = FontStyles.Bold;
+            tmp.color = new Color(0.95f, 0.90f, 0.78f, 1f);
+            tmp.alignment = TextAlignmentOptions.Center;
+            tmp.textWrappingMode = TextWrappingModes.NoWrap;
+            tmp.raycastTarget = false;
+            labelTmp = tmp;
+
+            return btn;
+        }
+
+        private static Slider CreateVolumeSliderRow(
+            Transform parent,
+            string key,
+            string displayName,
+            float posY,
+            TMP_FontAsset font,
+            Sprite uiSprite,
+            out TMP_Text valueTmp)
+        {
+            CreateCodexText($"{key}Label_Text", parent, font, displayName, 18f, new Color(0.90f, 0.88f, 0.84f, 0.96f),
+                TextAlignmentOptions.Left, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), new Vector2(18f, posY), new Vector2(68f, 28f));
+
+            valueTmp = CreateCodexText($"{key}Value_Text", parent, font, "100%", 17f, new Color(0.96f, 0.86f, 0.56f, 1f),
+                TextAlignmentOptions.Right, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(-16f, posY), new Vector2(54f, 28f));
+
+            GameObject sliderObj = CreateUIObject($"{key}_Slider", parent);
+            RectTransform sRt = sliderObj.GetComponent<RectTransform>();
+            sRt.anchorMin = new Vector2(0f, 1f);
+            sRt.anchorMax = new Vector2(1f, 1f);
+            sRt.pivot = new Vector2(0.5f, 0.5f);
+            sRt.offsetMin = new Vector2(88f, posY - 12f);
+            sRt.offsetMax = new Vector2(-72f, posY + 12f);
+
+            // 背景軌道
+            GameObject bgObj = CreateUIObject("Background", sliderObj.transform);
+            RectTransform bgRt = bgObj.GetComponent<RectTransform>();
+            bgRt.anchorMin = new Vector2(0f, 0.32f);
+            bgRt.anchorMax = new Vector2(1f, 0.68f);
+            bgRt.offsetMin = Vector2.zero;
+            bgRt.offsetMax = Vector2.zero;
+            Image bgImg = bgObj.AddComponent<Image>();
+            bgImg.sprite = uiSprite;
+            bgImg.type = Image.Type.Sliced;
+            bgImg.color = new Color(0.18f, 0.17f, 0.20f, 0.96f);
+
+            // 填充區域
+            GameObject fillArea = CreateUIObject("Fill Area", sliderObj.transform);
+            RectTransform faRt = fillArea.GetComponent<RectTransform>();
+            faRt.anchorMin = new Vector2(0f, 0.32f);
+            faRt.anchorMax = new Vector2(1f, 0.68f);
+            faRt.offsetMin = new Vector2(4f, 0f);
+            faRt.offsetMax = new Vector2(-4f, 0f);
+
+            GameObject fillObj = CreateUIObject("Fill", fillArea.transform);
+            RectTransform fRt = fillObj.GetComponent<RectTransform>();
+            fRt.anchorMin = Vector2.zero;
+            fRt.anchorMax = Vector2.one;
+            fRt.offsetMin = Vector2.zero;
+            fRt.offsetMax = Vector2.zero;
+            Image fillImg = fillObj.AddComponent<Image>();
+            fillImg.sprite = uiSprite;
+            fillImg.type = Image.Type.Sliced;
+            fillImg.color = new Color(0.84f, 0.66f, 0.28f, 0.98f);
+
+            // 拖曳把手
+            GameObject handleArea = CreateUIObject("Handle Slide Area", sliderObj.transform);
+            RectTransform haRt = handleArea.GetComponent<RectTransform>();
+            haRt.anchorMin = Vector2.zero;
+            haRt.anchorMax = Vector2.one;
+            haRt.offsetMin = new Vector2(8f, 0f);
+            haRt.offsetMax = new Vector2(-8f, 0f);
+
+            GameObject handleObj = CreateUIObject("Handle", handleArea.transform);
+            RectTransform hRt = handleObj.GetComponent<RectTransform>();
+            hRt.sizeDelta = new Vector2(16f, 22f);
+            Image handleImg = handleObj.AddComponent<Image>();
+            handleImg.sprite = uiSprite;
+            handleImg.type = Image.Type.Sliced;
+            handleImg.color = new Color(0.98f, 0.92f, 0.74f, 1f);
+
+            Slider slider = sliderObj.AddComponent<Slider>();
+            slider.fillRect = fRt;
+            slider.handleRect = hRt;
+            slider.targetGraphic = handleImg;
+            slider.direction = Slider.Direction.LeftToRight;
+            slider.minValue = 0f;
+            slider.maxValue = 1f;
+            slider.value = 0.5f;
+            return slider;
+        }
+
+        private static void Style3DStartMenuLiveBackdrop(Scene activeScene, AudioVolumeHudController volumeHud)
+        {
+            GameObject startMenu = FindSceneObjectByName(activeScene, "StartMenuPanel");
+            if (startMenu == null) return;
+
+            // 1. 將 StartMenuPanel 底板改為低透明度暗色遮罩（#0A0809，Alpha 0.45），透出背後 3D 牌桌、命火蠟燭與 Boss「墨」
+            Image menuBg = startMenu.GetComponent<Image>();
+            if (menuBg != null)
+            {
+                Undo.RecordObject(menuBg, "Set StartMenuPanel Translucent 3D Live Backdrop");
+                Color veil = HexColor("#0A0809");
+                veil.a = 0.45f;
+                menuBg.color = veil;
+            }
+
+            // 2. 四周輕微暗角（raycastTarget = false，強化主視覺聚焦且不阻擋按鈕與背後 3D 牌桌）
+            DestroyAllChildrenNamed(startMenu.transform, "StartMenuVignette_Overlay");
+            GameObject vignette = CreateUIObject("StartMenuVignette_Overlay", startMenu.transform);
+            vignette.transform.SetAsFirstSibling();
+            RectTransform vRt = vignette.GetComponent<RectTransform>();
+            vRt.anchorMin = Vector2.zero;
+            vRt.anchorMax = Vector2.one;
+            vRt.offsetMin = Vector2.zero;
+            vRt.offsetMax = Vector2.zero;
+
+            Color edgeTint = new Color(0.02f, 0.015f, 0.018f, 0.48f);
+            CreateSimpleEdgeOverlay("TopVignette", vignette.transform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 120f), edgeTint);
+            CreateSimpleEdgeOverlay("BottomVignette", vignette.transform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 130f), edgeTint);
+            CreateSimpleEdgeOverlay("LeftVignette", vignette.transform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), new Vector2(150f, 0f), edgeTint);
+            CreateSimpleEdgeOverlay("RightVignette", vignette.transform, new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), new Vector2(150f, 0f), edgeTint);
+
+            // 3. 確保 StartMenuPanel 掛載 CanvasGroup（供「坐上牌桌」0.35s 平滑淡出使用）
+            CanvasGroup menuCg = startMenu.GetComponent<CanvasGroup>();
+            if (menuCg == null)
+            {
+                menuCg = Undo.AddComponent<CanvasGroup>(startMenu);
+            }
+            menuCg.alpha = 1f;
+            menuCg.interactable = true;
+            menuCg.blocksRaycasts = true;
+            EditorUtility.SetDirty(menuCg);
+
+            // 4. 綁定 UIManager 與 Table3DCameraController（全序列化，零 GameObject.Find）
+            Table3DCameraController camCtrl = FindComponentInScene<Table3DCameraController>(activeScene);
+            if (camCtrl != null)
+            {
+                SerializedObject camSo = new SerializedObject(camCtrl);
+                SetObjRef(camSo, "startMenuPanel", startMenu);
+                camSo.ApplyModifiedProperties();
+                EditorUtility.SetDirty(camCtrl);
+            }
+
+            UIManager uiMgr = FindComponentInScene<UIManager>(activeScene);
+            if (uiMgr != null)
+            {
+                SerializedObject uiSo = new SerializedObject(uiMgr);
+                SetObjRef(uiSo, "startMenuCanvasGroup", menuCg);
+                SetObjRef(uiSo, "table3DCameraController", camCtrl);
+                SetObjRef(uiSo, "audioVolumeHudController", volumeHud);
+                SetFloatProp(uiSo, "startMenuFadeOutDuration", 0.35f);
+                uiSo.ApplyModifiedProperties();
+                EditorUtility.SetDirty(uiMgr);
+            }
+        }
+
+        private static void CreateSimpleEdgeOverlay(
+            string name,
+            Transform parent,
+            Vector2 anchorMin,
+            Vector2 anchorMax,
+            Vector2 pivot,
+            Vector2 sizeDelta,
+            Color color)
+        {
+            GameObject go = CreateUIObject(name, parent);
+            RectTransform rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = pivot;
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = sizeDelta;
+            Image img = go.AddComponent<Image>();
+            img.color = color;
+            img.raycastTarget = false;
         }
 
         private static void SetColorProp(SerializedObject so, string propName, Color value)

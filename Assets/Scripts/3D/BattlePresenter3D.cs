@@ -214,7 +214,7 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
         SyncItemPropsNow(inBattle);
         if (inBattle)
         {
-            AudioManager.Instance?.PlayAmbientTable(0.8f);
+            AudioManager.Instance?.CrossfadeToBattleAmbient();
         }
     }
 

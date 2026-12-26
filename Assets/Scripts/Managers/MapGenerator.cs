@@ -222,9 +222,20 @@ public class MapGenerator : MonoBehaviour
         }
 
         UIManager ui = GetUIManager();
+        if (ui != null && ui.IsSitDownTransitioning)
+        {
+            return;
+        }
+
         if (gm.HasPausedRun && ui != null)
         {
-            ui.ShowConfirmNewRunDialog(() => gm.StartNewRun());
+            ui.ShowConfirmNewRunDialog(() => ui.PlaySitDownTransition(() => gm.StartNewRun()));
+            return;
+        }
+
+        if (ui != null)
+        {
+            ui.PlaySitDownTransition(() => gm.StartNewRun());
             return;
         }
 

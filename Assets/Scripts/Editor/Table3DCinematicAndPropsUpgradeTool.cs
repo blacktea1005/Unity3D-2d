@@ -530,7 +530,8 @@ namespace HoldemRoguelike.EditorTools
                 "TieDecisionPanel",
                 "InkClothAdjustPanel",
                 "ResolutionBanner_Overlay",
-                "BossSubtitleBar"
+                "BossSubtitleBar",
+                "VolumePopup_Panel"
             };
 
             List<GameObject> blockingList = new List<GameObject>(blockingNames.Length);
@@ -555,7 +556,9 @@ namespace HoldemRoguelike.EditorTools
                 fadeGroups.Add(cg);
             }
 
+            GameObject startMenuObj = FindSceneObjectByName(scene, "StartMenuPanel");
             SerializedObject so = new SerializedObject(camCtrl);
+            SetObjRef(so, "startMenuPanel", startMenuObj);
             SetObjRef(so, "battlePanel", battlePanel);
             SetObjectArray(so, "blockingOverlayPanels", blockingList.ToArray());
             SetObjRef(so, "lookUpHintObject", lookUpHintObj);

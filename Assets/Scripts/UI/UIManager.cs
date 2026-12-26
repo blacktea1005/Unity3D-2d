@@ -10,6 +10,10 @@ public class UIManager : MonoBehaviour
 {
     [Header("Main Panels")]
     [SerializeField] private GameObject startMenuPanel;
+    [SerializeField] private CanvasGroup startMenuCanvasGroup;
+    [SerializeField] private Table3DCameraController table3DCameraController;
+    [SerializeField] private AudioVolumeHudController audioVolumeHudController;
+    [SerializeField] private float startMenuFadeOutDuration = 0.35f;
     [SerializeField] private GameObject mapPanel;
     [SerializeField] private GameObject battlePanel;
     [SerializeField] private GameObject shopPanel;
@@ -387,9 +391,99 @@ public class UIManager : MonoBehaviour
 #endif
     }
 
+    private bool isSitDownTransitioning;
+    private bool hasShownStartMenuOnce;
+    private Coroutine sitDownFadeRoutine;
+
+    public bool IsSitDownTransitioning => isSitDownTransitioning;
+
     private void OnContinueRunClicked()
     {
-        GameManager.Instance?.ResumePausedRun();
+        if (isSitDownTransitioning) return;
+        PlaySitDownTransition(() => GameManager.Instance?.ResumePausedRun());
+    }
+
+    /// <summary>
+    /// 3D 主選單「坐上牌桌」一鏡到底過渡：StartMenuPanel 0.35s 平滑淡出＋鏡頭滑入坐桌基準視角，期間鎖定防重複點擊。
+    /// 若於 2D 場景（未綁定 Table3DCameraController）則立即執行回呼，不影響 2D 流程。
+    /// </summary>
+    public void PlaySitDownTransition(Action onCompleted)
+    {
+        if (isSitDownTransitioning) return;
+
+        audioVolumeHudController?.HidePopup();
+        HideRulesPopup();
+        HideAchievementsPanel();
+        HideConfirmNewRunDialog();
+
+        if (table3DCameraController == null || startMenuPanel == null || !startMenuPanel.activeInHierarchy)
+        {
+            onCompleted?.Invoke();
+            return;
+        }
+
+        if (sitDownFadeRoutine != null)
+        {
+            StopCoroutine(sitDownFadeRoutine);
+        }
+        sitDownFadeRoutine = StartCoroutine(SitDownTransitionCoroutine(onCompleted));
+    }
+
+    private IEnumerator SitDownTransitionCoroutine(Action onCompleted)
+    {
+        isSitDownTransitioning = true;
+
+        CanvasGroup cg = startMenuCanvasGroup != null
+            ? startMenuCanvasGroup
+            : startMenuPanel.GetComponent<CanvasGroup>();
+        if (cg != null)
+        {
+            cg.interactable = false;
+            cg.blocksRaycasts = false;
+        }
+
+        bool cameraArrived = false;
+        table3DCameraController.PlaySitDownTransition(() => cameraArrived = true);
+
+        // StartMenuPanel 平滑淡出（約 0.35 秒）
+        float fadeDur = Mathf.Max(0.05f, startMenuFadeOutDuration);
+        float elapsed = 0f;
+        float startAlpha = cg != null ? cg.alpha : 1f;
+        while (elapsed < fadeDur)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            float t = Mathf.Clamp01(elapsed / fadeDur);
+            if (cg != null)
+            {
+                cg.alpha = Mathf.Lerp(startAlpha, 0f, t * t * (3f - 2f * t));
+            }
+            yield return null;
+        }
+
+        if (cg != null)
+        {
+            cg.alpha = 0f;
+        }
+        if (startMenuPanel != null)
+        {
+            startMenuPanel.SetActive(false);
+        }
+        if (cg != null)
+        {
+            cg.alpha = 1f;
+            cg.interactable = true;
+            cg.blocksRaycasts = true;
+        }
+
+        // 等待鏡頭滑入第一人稱坐桌基準視角到位
+        while (!cameraArrived)
+        {
+            yield return null;
+        }
+
+        isSitDownTransitioning = false;
+        sitDownFadeRoutine = null;
+        onCompleted?.Invoke();
     }
 
     private void OnTopBarLobbyClicked()
@@ -538,10 +632,32 @@ public class UIManager : MonoBehaviour
 
     public void ShowStartMenu()
     {
+        if (sitDownFadeRoutine != null)
+        {
+            StopCoroutine(sitDownFadeRoutine);
+            sitDownFadeRoutine = null;
+        }
+        isSitDownTransitioning = false;
+
+        audioVolumeHudController?.HidePopup();
         HideRulesPopup();
         HideAchievementsPanel();
         HideConfirmNewRunDialog();
+
+        CanvasGroup cg = startMenuCanvasGroup != null
+            ? startMenuCanvasGroup
+            : (startMenuPanel != null ? startMenuPanel.GetComponent<CanvasGroup>() : null);
+        if (cg != null)
+        {
+            cg.alpha = 1f;
+            cg.interactable = true;
+            cg.blocksRaycasts = true;
+        }
+
         SetActivePanel(startMenuPanel, showTopBar: false);
+        table3DCameraController?.EnterMenuMode(instant: !hasShownStartMenuOnce);
+        hasShownStartMenuOnce = true;
+
         RefreshCareerStatsUI();
         bool paused = GameManager.Instance != null && GameManager.Instance.HasPausedRun;
         RefreshStartMenuRunButtons(paused);
@@ -846,6 +962,19 @@ public class UIManager : MonoBehaviour
         SetPanelActive(eventPanel, eventPanel == targetPanel);
         SetPanelActive(resultPanel, resultPanel == targetPanel);
         SetPanelActive(topBarHUD, showTopBar);
+
+        // 雙軌平滑交叉淡化：進入牌局戰鬥切至打牌環境底噪，其餘介面（主選單／地圖／商店／事件／結算）切回主選單探索 BGM
+        if (AudioManager.Instance != null && targetPanel != null)
+        {
+            if (targetPanel == battlePanel)
+            {
+                AudioManager.Instance.CrossfadeToBattleAmbient();
+            }
+            else
+            {
+                AudioManager.Instance.CrossfadeToMenuBgm();
+            }
+        }
     }
 
     private static void SetPanelActive(GameObject panel, bool active)

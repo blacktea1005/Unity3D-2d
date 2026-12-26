@@ -13,6 +13,7 @@ using UnityEngine.InputSystem;
 public class Table3DCameraController : MonoBehaviour
 {
     [Header("Battle State & Blocking Overlays")]
+    [SerializeField] private GameObject startMenuPanel;
     [SerializeField] private GameObject battlePanel;
     [SerializeField] private GameObject[] blockingOverlayPanels = new GameObject[0];
     [SerializeField] private GameObject lookUpHintObject;
@@ -21,6 +22,17 @@ public class Table3DCameraController : MonoBehaviour
     [SerializeField] private Vector3 baseWorldPosition = new Vector3(0.24f, 1.74f, -1.96f);
     [SerializeField] private Vector3 baseWorldEuler = new Vector3(27f, 0f, 0f);
     [SerializeField] private float baseFov = 40f;
+
+    [Header("Start Menu Idle Orbit & Sit-Down Transition")]
+    [SerializeField] private Vector3 menuOrbitBasePosition = new Vector3(1.12f, 2.34f, -2.58f);
+    [SerializeField] private Vector3 menuOrbitBaseEuler = new Vector3(33.5f, -20.5f, 0f);
+    [SerializeField] private float menuOrbitBaseFov = 42f;
+    [SerializeField] private float menuOrbitPosAmplitudeX = 0.22f;
+    [SerializeField] private float menuOrbitYawAmplitude = 4.0f;
+    [SerializeField] private float menuOrbitPitchAmplitude = 0.9f;
+    [SerializeField] private float menuOrbitSpeed = 0.34f;
+    [SerializeField] private float sitDownTransitionDuration = 1.2f;
+    [SerializeField] private float returnToMenuTransitionDuration = 0.85f;
 
     [Header("Idle Mouse Micro-Parallax")]
     [SerializeField] private float idleYawMax = 1.5f;
@@ -54,9 +66,27 @@ public class Table3DCameraController : MonoBehaviour
     [SerializeField] private float shakeRollAmplitude = 0.85f;
     [SerializeField] private float shakeNoiseFrequency = 26f;
 
+    public enum CameraViewMode
+    {
+        Seated = 0,
+        MenuIdle = 1,
+        TransitionToSeat = 2,
+        TransitionToMenu = 3
+    }
+
     public bool IsLookingUp { get; private set; }
+    public bool IsTransitioning => currentMode == CameraViewMode.TransitionToSeat || currentMode == CameraViewMode.TransitionToMenu;
+    public float SitDownTransitionDuration => sitDownTransitionDuration;
 
     private Camera managedCamera;
+    private CameraViewMode currentMode = CameraViewMode.Seated;
+    private float modeTransitionElapsed;
+    private float modeTransitionDuration = 1.2f;
+    private Vector3 transStartPos;
+    private Quaternion transStartRot = Quaternion.identity;
+    private float transStartFov = 40f;
+    private System.Action onSitDownCompleted;
+
     private Vector3 currentPosOffset;
     private float currentYaw;
     private float currentPitchOffset;
@@ -86,7 +116,17 @@ public class Table3DCameraController : MonoBehaviour
             baseFov = managedCamera.fieldOfView;
         }
         shakeSeed = Random.Range(1f, 97f);
-        ApplyPoseImmediate();
+
+        if (startMenuPanel != null && startMenuPanel.activeInHierarchy)
+        {
+            currentMode = CameraViewMode.MenuIdle;
+            ApplyMenuOrbitPoseImmediate();
+        }
+        else
+        {
+            currentMode = CameraViewMode.Seated;
+            ApplyPoseImmediate();
+        }
     }
 
     private void OnDisable()
@@ -104,8 +144,188 @@ public class Table3DCameraController : MonoBehaviour
         ApplyPoseImmediate();
     }
 
+    /// <summary>
+    /// 切換至主選單待機巡航視角（首次開局設 instant=true 立即定位，返回大廳設 instant=false 平滑滑回）。
+    /// </summary>
+    public void EnterMenuMode(bool instant = false)
+    {
+        StopCinematicCoroutines();
+        onSitDownCompleted = null;
+        IsLookingUp = false;
+        showdownPushActive = false;
+        currentYaw = 0f;
+        currentPitchOffset = 0f;
+        currentPosOffset = Vector3.zero;
+        currentShowdownFovOffset = 0f;
+        currentShowdownHoldZ = 0f;
+        focusPushOffset = 0f;
+        pulseFovOffset = 0f;
+        glancePitchOffset = 0f;
+        shakePosOffset = Vector3.zero;
+        shakeRollOffset = 0f;
+        RestoreHudImmediate();
+
+        if (instant || !gameObject.activeInHierarchy || returnToMenuTransitionDuration <= 0.05f)
+        {
+            currentMode = CameraViewMode.MenuIdle;
+            ApplyMenuOrbitPoseImmediate();
+            return;
+        }
+
+        transStartPos = transform.position;
+        transStartRot = transform.rotation;
+        transStartFov = managedCamera != null ? managedCamera.fieldOfView : baseFov;
+        modeTransitionElapsed = 0f;
+        modeTransitionDuration = Mathf.Max(0.2f, returnToMenuTransitionDuration);
+        currentMode = CameraViewMode.TransitionToMenu;
+    }
+
+    /// <summary>
+    /// 玩家點擊「坐上牌桌」時，從主選單斜上方巡航視角以 EaseInOutCubic 平滑滑入第一人稱坐桌基準視角。
+    /// </summary>
+    public void PlaySitDownTransition(System.Action onCompleted = null)
+    {
+        StopCinematicCoroutines();
+        IsLookingUp = false;
+        showdownPushActive = false;
+        currentYaw = 0f;
+        currentPitchOffset = 0f;
+        currentPosOffset = Vector3.zero;
+        currentShowdownFovOffset = 0f;
+        currentShowdownHoldZ = 0f;
+        focusPushOffset = 0f;
+        pulseFovOffset = 0f;
+        glancePitchOffset = 0f;
+        shakePosOffset = Vector3.zero;
+        shakeRollOffset = 0f;
+
+        if (!gameObject.activeInHierarchy || sitDownTransitionDuration <= 0.05f)
+        {
+            currentMode = CameraViewMode.Seated;
+            ApplyPoseImmediate();
+            onCompleted?.Invoke();
+            return;
+        }
+
+        transStartPos = transform.position;
+        transStartRot = transform.rotation;
+        transStartFov = managedCamera != null ? managedCamera.fieldOfView : menuOrbitBaseFov;
+        modeTransitionElapsed = 0f;
+        modeTransitionDuration = Mathf.Max(0.25f, sitDownTransitionDuration);
+        onSitDownCompleted = onCompleted;
+        currentMode = CameraViewMode.TransitionToSeat;
+    }
+
+    private void ComputeMenuOrbitPose(out Vector3 pos, out Quaternion rot, out float fov)
+    {
+        float t = Time.unscaledTime * menuOrbitSpeed;
+        float sway = Mathf.Sin(t);
+        float pitchWave = Mathf.Sin(t * 0.7f + 0.8f);
+
+        pos = menuOrbitBasePosition + new Vector3(sway * menuOrbitPosAmplitudeX, 0f, 0f);
+        Vector3 euler = new Vector3(
+            menuOrbitBaseEuler.x + pitchWave * menuOrbitPitchAmplitude,
+            menuOrbitBaseEuler.y + sway * menuOrbitYawAmplitude,
+            menuOrbitBaseEuler.z);
+        rot = Quaternion.Euler(euler);
+        fov = menuOrbitBaseFov;
+    }
+
+    private void ApplyMenuOrbitPoseImmediate()
+    {
+        ComputeMenuOrbitPose(out Vector3 pos, out Quaternion rot, out float fov);
+        transform.position = pos;
+        transform.rotation = rot;
+        if (managedCamera != null)
+        {
+            managedCamera.fieldOfView = fov;
+        }
+    }
+
+    private static float EaseInOutCubic(float t)
+    {
+        t = Mathf.Clamp01(t);
+        return t < 0.5f
+            ? 4f * t * t * t
+            : 1f - Mathf.Pow(-2f * t + 2f, 3f) * 0.5f;
+    }
+
     private void LateUpdate()
     {
+        float unscaledDt = Time.unscaledDeltaTime;
+
+        // 1. 「坐上牌桌」一鏡到底平滑運鏡過渡
+        if (currentMode == CameraViewMode.TransitionToSeat)
+        {
+            IsLookingUp = false;
+            if (lookUpHintObject != null && lookUpHintObject.activeSelf) lookUpHintObject.SetActive(false);
+
+            modeTransitionElapsed += unscaledDt;
+            float rawT = Mathf.Clamp01(modeTransitionElapsed / modeTransitionDuration);
+            float eased = EaseInOutCubic(rawT);
+
+            transform.position = Vector3.Lerp(transStartPos, baseWorldPosition, eased);
+            transform.rotation = Quaternion.Slerp(transStartRot, Quaternion.Euler(baseWorldEuler), eased);
+            if (managedCamera != null)
+            {
+                managedCamera.fieldOfView = Mathf.Lerp(transStartFov, baseFov, eased);
+            }
+
+            if (rawT >= 1f)
+            {
+                currentMode = CameraViewMode.Seated;
+                ApplyPoseImmediate();
+                System.Action cb = onSitDownCompleted;
+                onSitDownCompleted = null;
+                cb?.Invoke();
+            }
+            return;
+        }
+
+        // 2. 「返回大廳」平滑退回主選單巡航視角
+        if (currentMode == CameraViewMode.TransitionToMenu)
+        {
+            IsLookingUp = false;
+            if (lookUpHintObject != null && lookUpHintObject.activeSelf) lookUpHintObject.SetActive(false);
+
+            modeTransitionElapsed += unscaledDt;
+            float rawT = Mathf.Clamp01(modeTransitionElapsed / modeTransitionDuration);
+            float eased = EaseInOutCubic(rawT);
+
+            ComputeMenuOrbitPose(out Vector3 targetPos, out Quaternion targetRot, out float targetFov);
+            transform.position = Vector3.Lerp(transStartPos, targetPos, eased);
+            transform.rotation = Quaternion.Slerp(transStartRot, targetRot, eased);
+            if (managedCamera != null)
+            {
+                managedCamera.fieldOfView = Mathf.Lerp(transStartFov, targetFov, eased);
+            }
+
+            if (rawT >= 1f)
+            {
+                currentMode = CameraViewMode.MenuIdle;
+            }
+            return;
+        }
+
+        // 3. 主選單待機巡航模式（StartMenuPanel 開啟時自動維持緩慢左右擺動，停用戰鬥視差與右鍵抬頭）
+        bool menuOpen = startMenuPanel != null && startMenuPanel.activeInHierarchy;
+        if (currentMode == CameraViewMode.MenuIdle || menuOpen)
+        {
+            if (menuOpen)
+            {
+                currentMode = CameraViewMode.MenuIdle;
+                IsLookingUp = false;
+                if (lookUpHintObject != null && lookUpHintObject.activeSelf) lookUpHintObject.SetActive(false);
+                UpdateHudFade(false, Time.deltaTime);
+                ApplyMenuOrbitPoseImmediate();
+                return;
+            }
+            else
+            {
+                currentMode = CameraViewMode.Seated;
+            }
+        }
+
         float dt = Time.deltaTime;
         bool inBattle = battlePanel != null && battlePanel.activeInHierarchy;
         bool canInteract = CanRunInteractiveCamera();
