@@ -49,6 +49,9 @@ public class TableCandleSystem3D : MonoBehaviour
 
     private int cachedPlayerHp = 10;
     private int cachedPlayerMaxHp = 10;
+    private int cachedEnemyHp = -1;
+    private int cachedEnemyMaxHp = 0;
+    private float enemyKillSmokeProtectUntil = -1f;
     private bool isRaised;
     private bool inBattle;
 
@@ -226,7 +229,8 @@ public class TableCandleSystem3D : MonoBehaviour
     }
 
     /// <summary>
-    /// 同步遠側敵方暗火墨焰（僅顯示 0..enemyMaxHp-1 顆，扣血由外側往內熄滅冒黑煙）。
+    /// 同步遠側敵方暗火墨焰（僅顯示 0..enemyMaxHp-1 顆，記錄上一次 cachedEnemyHp，扣血由外側往內熄滅冒淡青灰煙；
+    /// 敵方歸零擊殺時保留蠟燭物件顯示至少 1.6 秒讓最後一縷青煙完整飄散，絕不瞬間切斷粒子）。
     /// </summary>
     public void SyncEnemyHealth(int currentHp, int maxHp, bool animateTransition)
     {
@@ -234,6 +238,17 @@ public class TableCandleSystem3D : MonoBehaviour
 
         int clampedMax = Mathf.Clamp(maxHp, 0, enemyFlames.Length);
         int clampedHp = Mathf.Clamp(currentHp, 0, clampedMax);
+        int prevHp = cachedEnemyHp;
+        bool tookDamage = animateTransition && prevHp > clampedHp;
+        bool isLethalHit = tookDamage && clampedHp == 0;
+
+        cachedEnemyHp = clampedHp;
+        cachedEnemyMaxHp = clampedMax;
+
+        if (isLethalHit)
+        {
+            enemyKillSmokeProtectUntil = Time.unscaledTime + 1.6f;
+        }
 
         if (enemyTransitionRoutine != null)
         {
@@ -243,12 +258,17 @@ public class TableCandleSystem3D : MonoBehaviour
 
         if (!animateTransition || !gameObject.activeInHierarchy)
         {
+            bool protectSmoke = Time.unscaledTime < enemyKillSmokeProtectUntil;
             for (int i = 0; i < enemyFlames.Length; i++)
             {
                 LifeFlameCandle3D flame = enemyFlames[i];
                 if (flame == null) continue;
 
                 bool inMaxRange = i < clampedMax;
+                if (!inMaxRange && protectSmoke && flame.gameObject.activeSelf)
+                {
+                    continue;
+                }
                 flame.SetSlotVisible(inMaxRange);
                 if (!inMaxRange) continue;
 
@@ -258,36 +278,47 @@ public class TableCandleSystem3D : MonoBehaviour
             return;
         }
 
-        enemyTransitionRoutine = StartCoroutine(SyncEnemyFlamesStaggeredCoroutine(clampedHp, clampedMax));
+        enemyTransitionRoutine = StartCoroutine(SyncEnemyFlamesStaggeredCoroutine(clampedHp, clampedMax, prevHp));
     }
 
-    private IEnumerator SyncEnemyFlamesStaggeredCoroutine(int clampedHp, int clampedMax)
+    private IEnumerator SyncEnemyFlamesStaggeredCoroutine(int clampedHp, int clampedMax, int prevHp)
     {
-        // 先切換槽位可見性
+        bool protectSmoke = Time.unscaledTime < enemyKillSmokeProtectUntil;
+
+        // 先切換槽位可見性（若正處於擊殺青煙保護期內，不提前 SetActive(false) 切斷粒子）
         for (int i = 0; i < enemyFlames.Length; i++)
         {
             if (enemyFlames[i] != null)
             {
-                enemyFlames[i].SetSlotVisible(i < clampedMax);
+                bool shouldShow = i < clampedMax;
+                if (!shouldShow && protectSmoke && enemyFlames[i].gameObject.activeSelf)
+                {
+                    shouldShow = true;
+                }
+                enemyFlames[i].SetSlotVisible(shouldShow);
                 enemyFlames[i].SetRaised(isRaised);
             }
         }
 
-        // 由外側往內側熄滅受創暗火
+        // 由外側往內側熄滅所有新受創（index 在 [clampedHp, prevHp) 或原本 Lit）的敵方蠟燭並播放青煙
+        int upperBound = prevHp >= 0 ? Mathf.Min(clampedMax, Mathf.Max(prevHp, clampedMax)) : clampedMax;
         bool anyDropped = false;
-        for (int i = clampedMax - 1; i >= 0; i--)
+        for (int i = upperBound - 1; i >= 0; i--)
         {
             LifeFlameCandle3D flame = enemyFlames[i];
             if (flame == null) continue;
 
             CandleVisualState target = i < clampedHp ? CandleVisualState.Lit : CandleVisualState.Extinguished;
-            if (flame.CurrentState == CandleVisualState.Lit && target == CandleVisualState.Extinguished)
+            bool newlyExtinguished = target == CandleVisualState.Extinguished &&
+                (flame.CurrentState == CandleVisualState.Lit || (prevHp > clampedHp && i >= clampedHp && i < prevHp));
+
+            if (newlyExtinguished)
             {
                 if (anyDropped && extinguishStaggerSeconds > 0.001f)
                 {
                     yield return new WaitForSeconds(extinguishStaggerSeconds);
                 }
-                flame.SetVisualState(target, animateTransition: true);
+                flame.SetVisualState(CandleVisualState.Extinguished, animateTransition: true, forceSmoke: true);
                 anyDropped = true;
             }
             else if (flame.CurrentState != target)

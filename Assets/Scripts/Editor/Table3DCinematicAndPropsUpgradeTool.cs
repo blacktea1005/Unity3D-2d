@@ -29,9 +29,9 @@ namespace HoldemRoguelike.EditorTools
         private const string PropsMaterialsFolder = "Assets/Materials/Table3D/Props";
         private const float TabletopSurfaceY = 0.784f;
 
-        // 放緩俯角後的新基準鏡頭（31° 俯角，保留 X 偏移 +0.24m，9 張牌穩居左中安全區且完整露出對面 Boss「墨」）
-        private static readonly Vector3 UpgradedCameraPos = new Vector3(0.24f, 1.66f, -1.80f);
-        private static readonly Vector3 UpgradedCameraEuler = new Vector3(31f, 0f, 0f);
+        // 放緩俯角後的新基準鏡頭（27° 俯角，維持 X 偏移 +0.24m 不擋右方蠟燭與公牌，牌桌微下移以完整露出 Boss 兜帽與雙眼）
+        private static readonly Vector3 UpgradedCameraPos = new Vector3(0.24f, 1.74f, -1.96f);
+        private static readonly Vector3 UpgradedCameraEuler = new Vector3(27f, 0f, 0f);
 
         // 搭配 31° 俯角重新校準的 9 張牌座標與傾角（Boss & 公牌 20°、玩家手牌 38°）
         private static readonly Vector3[] BossPositions = { new Vector3(-0.15f, 0.832f, 0.48f), new Vector3(0.15f, 0.832f, 0.48f) };
@@ -48,14 +48,15 @@ namespace HoldemRoguelike.EditorTools
         // 抬高並微拉近對面桌沿的 Boss「墨」位置（雙眼 v≈0.864 高於 Boss 牌 0.826、兜帽頂 v≈0.914 緊貼 TopBar 下方）
         private static readonly Vector3 RaisedBossPresencePos = new Vector3(0.00f, 0.64f, 0.86f);
 
-        // 4 格桌前迷你實體道具座標：2×2 整齊小方陣（橫距 0.16m、縱距 0.14m，皆大於 0.13m～0.15m 需求；
-        // 後排置於墨色毛氈 y=0.785m，前排置於胡桃木桌緣 y=0.781m；完整避開 L1/L2 蠟燭、第 1 張玩家手牌與左下 HUD）
+        // 4 格常駐桌前迷你實體道具座標（2×2 方陣）＋ 第 5 格滿包暫擴彈性位（僅在 5/4 溢出時顯示，平時隱藏）：
+        // 橫距 0.16m、縱距 0.14m，完整避開 L1/L2 蠟燭、第 1 張玩家手牌與左下 HUD
         private static readonly Vector3[] ItemPropSlotPositions =
         {
             new Vector3(-0.53f, TabletopSurfaceY + 0.001f, -0.59f), // Slot 0（後排左）
             new Vector3(-0.37f, TabletopSurfaceY + 0.001f, -0.59f), // Slot 1（後排右）
             new Vector3(-0.53f, 0.781f,                    -0.73f), // Slot 2（前排左）
-            new Vector3(-0.37f, 0.781f,                    -0.73f)  // Slot 3（前排右）
+            new Vector3(-0.37f, 0.781f,                    -0.73f), // Slot 3（前排右）
+            new Vector3(-0.68f, TabletopSurfaceY + 0.001f, -0.50f)  // Slot 4（滿包暫擴第 5 格彈性位）
         };
 
         private const float PropVisualScale = 1.40f; // 較前版 1.65x 縮為約 0.85x（成品約 0.065m ~ 0.081m），精緻好辨認且絕不與鄰格穿模
@@ -255,17 +256,21 @@ namespace HoldemRoguelike.EditorTools
             UpdateAnchorAndCards(layoutRef.CommunityCardAnchors, layoutRef.transform, "CommunityCard3D", CommunityPositions, new Vector3(-20f, 0f, 0f));
             UpdateAnchorAndCards(layoutRef.PlayerCardAnchors, layoutRef.transform, "PlayerCard3D", PlayerPositions, new Vector3(-38f, 0f, 0f));
 
-            // 抬高並微拉近 Boss「墨」對面站位
+            // 依是否已掛載 3D 連帽斗篷 FBX 套用對應精算站位（斗篷版 y=0.46, z=0.96；舊幾何保底版 y=0.64, z=0.86）
+            Vector3 calibratedBossPos = (layoutRef.BossInkPresence != null && layoutRef.BossInkPresence.HasCloakModel)
+                ? Table3DBossAndFxBuilderTool.BossPresenceWorldPos
+                : RaisedBossPresencePos;
+
             if (layoutRef.BossPresenceAnchor != null)
             {
-                Undo.RecordObject(layoutRef.BossPresenceAnchor, "Raise BossPresenceAnchor");
-                layoutRef.BossPresenceAnchor.position = RaisedBossPresencePos;
+                Undo.RecordObject(layoutRef.BossPresenceAnchor, "Align BossPresenceAnchor");
+                layoutRef.BossPresenceAnchor.position = calibratedBossPos;
             }
 
             if (layoutRef.BossInkPresence != null)
             {
-                Undo.RecordObject(layoutRef.BossInkPresence.transform, "Raise BossInkPresence3D");
-                layoutRef.BossInkPresence.transform.position = RaisedBossPresencePos;
+                Undo.RecordObject(layoutRef.BossInkPresence.transform, "Align BossInkPresence3D");
+                layoutRef.BossInkPresence.transform.position = calibratedBossPos;
             }
 
             return mainCam;
@@ -556,7 +561,12 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "lookUpHintObject", lookUpHintObj);
             SetVector3(so, "baseWorldPosition", UpgradedCameraPos);
             SetVector3(so, "baseWorldEuler", UpgradedCameraEuler);
-            SetFloat(so, "lookUpPitchOffset", -45f);
+            SetFloat(so, "baseFov", mainCam.fieldOfView);
+            SetFloat(so, "idleYawMax", 1.5f);
+            SetFloat(so, "idlePitchMax", 0.8f);
+            SetFloat(so, "idlePosShiftMax", 0.015f);
+            SetFloat(so, "showdownFovOffset", -3.5f);
+            SetFloat(so, "lookUpPitchOffset", -41f);
             SetFloat(so, "lookUpPitchFineMax", 6.0f);
             SetObjectArray(so, "lookUpFadeHudGroups", fadeGroups.ToArray());
             SetFloat(so, "lookUpHudMinAlpha", 0.12f);

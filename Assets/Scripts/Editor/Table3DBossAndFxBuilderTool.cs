@@ -24,10 +24,19 @@ namespace HoldemRoguelike.EditorTools
         private const string Target3DScenePath = "Assets/Scenes/SampleScene_3D.unity";
         private const string BossMaterialsFolder = "Assets/Materials/Table3D/BossInk";
         private const string PropsMaterialsFolder = "Assets/Materials/Table3D/Props";
+        private const string PreferredBossCloakFbxPath = "Assets/Art/Models/Boss/Ink/Boss_Ink_Cloak.fbx";
+        private const string BossCloakModelFolder = "Assets/Art/Models/Boss/Ink";
         private const float TabletopSurfaceY = 0.784f;
+        private const float CloakNormalizedHeight = 0.87f; // 放大約 1.40x（原 0.62m -> 0.87m），寬肩超過敵方兩張手牌
 
-        // 精算 1920x1080 座標：對面座位陰影處（肩膀 v≈0.81、雙眼 v≈0.86 高於 Boss 牌 0.838、兜帽頂 v≈0.90 低於 TopBar 0.92）
-        private static readonly Vector3 BossPresenceWorldPos = new Vector3(0.00f, 0.56f, 0.86f);
+        // 依 SampleScene_3D 手動定稿數值鎖定：BossInkPresence3D 世界座標 (0, 0.55, 1.04)
+        internal static readonly Vector3 BossPresenceWorldPos = new Vector3(0.00f, 0.55f, 1.04f);
+        private static readonly Vector3 FinalDualEyesCenterLocalPos = new Vector3(0f, 0.6786f, -0.148f);
+        private const float FinalDualEyeHalfSpacing = 0.048f;
+        private static readonly Vector3 FinalEliteEyeLocalPos = new Vector3(0f, 0.6786f, -0.156f);
+        private static readonly Color FinalCloakBaseColorTint = new Color(0.62f, 0.64f, 0.68f, 1f);
+        private const float FinalCloakSmoothness = 0.10f;
+        private const float FinalCloakMetallic = 0.0f;
 
         // 4 格桌前迷你實體道具擺件座標（玩家手牌左側與左排蠟燭之間的前桌沿空位，v≈0.283 高於左下玻璃盒 0.141、零穿模）
         private static readonly Vector3[] ItemPropSlotPositions =
@@ -239,106 +248,126 @@ namespace HoldemRoguelike.EditorTools
 
         private static BossInkPresence3D BuildBossInkPresence(Table3DLayoutRef layoutRef, Transform bossAnchor, BossFxMaterials mats)
         {
-            DestroyChildIfExists(layoutRef.transform, "BossInkPresence3D");
+            // 徹底清除場景中可能殘留的所有舊版 BossInkPresence3D（使用 while 確保 0 殘留重複物件）
+            DestroyAllChildrenNamed(layoutRef.transform, "BossInkPresence3D");
 
             GameObject root = CreateChild("BossInkPresence3D", layoutRef.transform);
             root.transform.position = bossAnchor.position;
             root.transform.rotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one;
             Undo.RegisterCreatedObjectUndo(root, "Create BossInkPresence3D");
 
             BossInkPresence3D presence = root.AddComponent<BossInkPresence3D>();
             GameObject presenceRoot = CreateChild("PresenceRoot", root.transform);
             GameObject bodyPivot = CreateChild("BodyPivot", presenceRoot.transform);
 
-            // 1. 濃黑低反光兜帽與寬闊肩部剪影（總高約 0.34m，相對於 y=0.56 -> 頭頂位於 y=0.90 絕不被 TopBar 切頭）
-            // 寬肩與斗篷軀幹
-            CreateNoColliderPrimitive("Torso_Cloak", PrimitiveType.Capsule, bodyPivot.transform,
-                localPos: new Vector3(0f, 0.10f, 0.02f),
-                localScale: new Vector3(0.46f, 0.16f, 0.24f),
-                material: mats.ShadowBody, castShadows: false);
+            // 1. 僅掛載外部 3D 連帽斗篷 FBX（徹底移除所有舊程式化幾何體：Torso_Cloak / Shoulder / Hood / Face_ShadowVoid / InkTentacle / EyeSocket）
+            GameObject cloakPrefab = LoadBossCloakModelAsset(out string resolvedCloakPath);
+            Transform cloakMount = CreateChild("CloakModelMount", bodyPivot.transform).transform;
+            // 父節點繞 Y 軸轉 180°：正面（空洞兜帽開口與胸前古銅扣環）朝向 -Z 玩家鏡頭，子節點 FBX 保留 X=90 軸向
+            cloakMount.localEulerAngles = new Vector3(0f, 180f, 0f);
+            Renderer[] cloakRenderers = new Renderer[0];
 
-            CreateNoColliderPrimitive("Shoulder_Left", PrimitiveType.Sphere, bodyPivot.transform,
-                localPos: new Vector3(-0.20f, 0.14f, 0.01f),
-                localScale: new Vector3(0.24f, 0.16f, 0.20f),
-                material: mats.ShadowBody, castShadows: false);
+            Vector3 dualEyesCenter = FinalDualEyesCenterLocalPos;
+            float eyeHalfSpacing = FinalDualEyeHalfSpacing;
+            Vector3 eliteEyeLocalPos = FinalEliteEyeLocalPos;
 
-            CreateNoColliderPrimitive("Shoulder_Right", PrimitiveType.Sphere, bodyPivot.transform,
-                localPos: new Vector3(0.20f, 0.14f, 0.01f),
-                localScale: new Vector3(0.24f, 0.16f, 0.20f),
-                material: mats.ShadowBody, castShadows: false);
+            if (cloakPrefab != null)
+            {
+                Material matteCloakMat = CreateOrUpdateBossCloakMatteMaterial(cloakPrefab);
+                GameObject cloakInstance = Object.Instantiate(cloakPrefab, cloakMount, false);
+                cloakInstance.name = "Boss_Ink_Cloak";
+                cloakInstance.transform.localPosition = Vector3.zero;
+                // 修正 FBX 軸向：(90, 0, 0) 使連帽斗篷正面直立面向牌桌（-Z 玩家鏡頭）
+                cloakInstance.transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                cloakInstance.transform.localScale = Vector3.one;
 
-            // 兜帽頭部輪廓（前緣略微蓋住額頭，內部深暗）
-            CreateNoColliderPrimitive("Hood_Outer", PrimitiveType.Sphere, bodyPivot.transform,
-                localPos: new Vector3(0f, 0.255f, 0.00f),
-                localScale: new Vector3(0.22f, 0.18f, 0.21f),
-                material: mats.ShadowBody, castShadows: false);
+                StripExternalCloakComponents(cloakInstance);
 
-            CreateNoColliderPrimitive("Hood_CowlTop", PrimitiveType.Sphere, bodyPivot.transform,
-                localPos: new Vector3(0f, 0.295f, -0.015f),
-                localScale: new Vector3(0.20f, 0.10f, 0.19f),
-                material: mats.ShadowBody, castShadows: false);
+                cloakRenderers = cloakInstance.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < cloakRenderers.Length; i++)
+                {
+                    Renderer r = cloakRenderers[i];
+                    if (r == null) continue;
+                    r.shadowCastingMode = ShadowCastingMode.Off;
+                    r.receiveShadows = true;
+                    if (matteCloakMat != null)
+                    {
+                        Material[] slotMats = new Material[Mathf.Max(1, r.sharedMaterials.Length)];
+                        for (int m = 0; m < slotMats.Length; m++) slotMats[m] = matteCloakMat;
+                        r.sharedMaterials = slotMats;
+                    }
+                }
 
-            // 臉部暗影凹面（襯托發光雙眼）
-            CreateNoColliderPrimitive("Face_ShadowVoid", PrimitiveType.Sphere, bodyPivot.transform,
-                localPos: new Vector3(0f, 0.245f, -0.055f),
-                localScale: new Vector3(0.155f, 0.125f, 0.11f),
-                material: mats.EyeSocket, castShadows: false);
+                // 嚴格等比例縮放（localScale X == Y == Z）至 CloakNormalizedHeight (0.87m) 並底部貼齊 BodyPivot y = 0
+                NormalizeCloakAndComputeHoodCavity(
+                    cloakInstance,
+                    bodyPivot.transform,
+                    CloakNormalizedHeight,
+                    out _,
+                    out _,
+                    out float appliedUniformScale);
 
-            // 2. 雙眼組（2 顆 3D 眼球，pivot 朝 -Z 看向玩家並由 LookAt 驅動追視鎖定牌）
+                // 套用 SampleScene_3D 定稿雙眼與菁英單眼座標（不因重跑 All-in-One 漂移）
+                dualEyesCenter = FinalDualEyesCenterLocalPos;
+                eyeHalfSpacing = FinalDualEyeHalfSpacing;
+                eliteEyeLocalPos = FinalEliteEyeLocalPos;
+
+                Debug.Log(
+                    $"[Table3DBossAndFxBuilderTool] 已乾淨替換 Boss 3D 連帽斗篷：{resolvedCloakPath}\n" +
+                    $"- 已移除全部舊幾何體（Torso_Cloak / Shoulder_Left / Shoulder_Right / Hood_Outer / Hood_CowlTop / Face_ShadowVoid / HoodInnerShadowVoid / InkTentacle_0..3 / EyeSocket）。\n" +
+                    $"- BossInkPresence3D WorldPos={root.transform.position}, Cloak LocalPos={cloakInstance.transform.localPosition}, LocalRot={cloakInstance.transform.localEulerAngles}, UniformScale={appliedUniformScale:F3}。\n" +
+                    $"- 雙眼對齊空洞兜帽中央：{dualEyesCenter}。");
+            }
+            else
+            {
+                Debug.LogWarning("[Table3DBossAndFxBuilderTool] 找不到 Assets/Art/Models/Boss/Ink/ 下的斗篷 FBX，Boss 外殼暫為空。");
+            }
+
+            // 2. 雙眼組（純粹保留 2 顆發光 3D 追視藍眼，沿 -Z 前移確保完全不被帽緣或內部網格遮擋）
             GameObject dualEyes = CreateChild("DualEyes_Group", bodyPivot.transform);
-            Transform leftEye = BuildSingleEye("LeftEye_Pivot", dualEyes.transform, new Vector3(-0.044f, 0.252f, -0.095f), 0.026f, mats, out Renderer leftPupil);
-            Transform rightEye = BuildSingleEye("RightEye_Pivot", dualEyes.transform, new Vector3(0.044f, 0.252f, -0.095f), 0.026f, mats, out Renderer rightPupil);
+            Transform leftEye = BuildSingleEye("LeftEye_Pivot", dualEyes.transform, dualEyesCenter + new Vector3(-eyeHalfSpacing, 0f, 0f), 0.029f, mats, out Renderer leftPupil);
+            Transform rightEye = BuildSingleEye("RightEye_Pivot", dualEyes.transform, dualEyesCenter + new Vector3(eyeHalfSpacing, 0f, 0f), 0.029f, mats, out Renderer rightPupil);
 
             // 3. 菁英「墨眼監場」專屬中央單眼（預設隱藏）
             GameObject eliteEyeGroup = CreateChild("EliteSingleEye_Group", bodyPivot.transform);
-            Transform eliteEye = BuildSingleEye("EliteEye_Pivot", eliteEyeGroup.transform, new Vector3(0f, 0.252f, -0.100f), 0.042f, mats, out Renderer elitePupil);
+            Transform eliteEye = BuildSingleEye("EliteEye_Pivot", eliteEyeGroup.transform, eliteEyeLocalPos, 0.044f, mats, out Renderer elitePupil);
             eliteEyeGroup.SetActive(false);
 
-            // 4. 雙肩後側 4 條分段式彎曲暗墨觸鬚
-            Transform[] tentacleRoots = new Transform[4];
-            Transform[] tentacleTips = new Transform[4];
-            (Vector3 pos, Vector3 euler, float len)[] tentacleSpecs =
-            {
-                (new Vector3(-0.23f, 0.14f, 0.06f), new Vector3(-12f, 0f,  34f), 0.24f),
-                (new Vector3( 0.23f, 0.14f, 0.06f), new Vector3(-12f, 0f, -34f), 0.24f),
-                (new Vector3(-0.30f, 0.11f, 0.09f), new Vector3(-18f, 0f,  52f), 0.22f),
-                (new Vector3( 0.30f, 0.11f, 0.09f), new Vector3(-18f, 0f, -52f), 0.22f)
-            };
+            // 4. 柔和斜前上方補光（配合放大後的斗篷上移至 y=1.18，Intensity 1.25、柔和冷灰藍、不投射陰影）
+            GameObject rimLightObj = CreateChild("BossCloak_RimLight", bodyPivot.transform);
+            rimLightObj.transform.localPosition = new Vector3(-0.48f, 1.18f, -0.62f);
+            Light rimLight = rimLightObj.AddComponent<Light>();
+            rimLight.type = LightType.Point;
+            rimLight.color = HexColor("#9AB4D2");
+            rimLight.intensity = 1.25f;
+            rimLight.range = 2.05f;
+            rimLight.shadows = LightShadows.None;
+            rimLight.enabled = false;
 
-            for (int i = 0; i < 4; i++)
-            {
-                GameObject tRoot = CreateChild($"InkTentacle_{i}", bodyPivot.transform);
-                tRoot.transform.localPosition = tentacleSpecs[i].pos;
-                tRoot.transform.localEulerAngles = tentacleSpecs[i].euler;
-
-                float segLen = tentacleSpecs[i].len * 0.52f;
-                CreateNoColliderPrimitive("Seg_Base", PrimitiveType.Capsule, tRoot.transform,
-                    localPos: new Vector3(0f, segLen * 0.5f, 0f),
-                    localScale: new Vector3(0.046f, segLen * 0.55f, 0.046f),
-                    material: mats.ShadowBody, castShadows: false);
-
-                GameObject tTip = CreateChild("Seg_TipPivot", tRoot.transform);
-                tTip.transform.localPosition = new Vector3(0f, segLen, 0f);
-                tTip.transform.localEulerAngles = new Vector3(-16f, 0f, (i % 2 == 0) ? -20f : 20f);
-
-                CreateNoColliderPrimitive("Seg_Tip", PrimitiveType.Capsule, tTip.transform,
-                    localPos: new Vector3(0f, segLen * 0.45f, 0f),
-                    localScale: new Vector3(0.028f, segLen * 0.48f, 0.028f),
-                    material: mats.ShadowBody, castShadows: false);
-
-                tentacleRoots[i] = tRoot.transform;
-                tentacleTips[i] = tTip.transform;
-            }
-
-            // 5. 第 3 戰終局專屬緩慢上升黑墨微粒
+            // 5. 斗篷後方緩慢上升翻滾的深黑紫暗影霧氣（置於 z=+0.18 斗篷背後，絕不遮擋手牌與蠟燭）
             ParticleSystem stage3Ps = BuildStage3InkAuraParticles(bodyPivot.transform, mats.InkParticle);
+            if (stage3Ps != null)
+            {
+                stage3Ps.transform.localPosition = new Vector3(0f, 0.44f, 0.18f);
+            }
 
             // 6. 綁定 BossInkPresence3D 所有欄位
             SerializedObject so = new SerializedObject(presence);
             SetObjRef(so, "presenceRoot", presenceRoot);
             SetObjRef(so, "bodyPivot", bodyPivot.transform);
-            SetObjectArray(so, "tentacleRoots", tentacleRoots);
-            SetObjectArray(so, "tentacleTips", tentacleTips);
+            SetObjRef(so, "cloakModelPrefab", cloakPrefab);
+            SetObjRef(so, "cloakModelMount", cloakMount);
+            SetVector3(so, "cloakLocalEuler", new Vector3(90f, 0f, 0f));
+            SetVector3(so, "cloakMountEuler", new Vector3(0f, 180f, 0f));
+            SetObjectArray(so, "cloakRenderers", cloakRenderers);
+            SetObjRef(so, "rimLight", rimLight);
+            SetColor(so, "cloakBaseColorTint", FinalCloakBaseColorTint);
+            SetFloat(so, "cloakSmoothness", FinalCloakSmoothness);
+            SetFloat(so, "cloakMetallic", FinalCloakMetallic);
+            SetVector3(so, "dualEyesCenterLocalPos", dualEyesCenter);
+            SetFloat(so, "dualEyeHalfSpacing", eyeHalfSpacing);
+            SetVector3(so, "eliteEyeLocalPos", eliteEyeLocalPos);
             SetObjRef(so, "dualEyesGroup", dualEyes);
             SetObjRef(so, "leftEyePivot", leftEye);
             SetObjRef(so, "rightEyePivot", rightEye);
@@ -357,32 +386,220 @@ namespace HoldemRoguelike.EditorTools
             return presence;
         }
 
+        private static GameObject LoadBossCloakModelAsset(out string resolvedPath)
+        {
+            GameObject preferred = AssetDatabase.LoadAssetAtPath<GameObject>(PreferredBossCloakFbxPath);
+            if (preferred != null)
+            {
+                resolvedPath = PreferredBossCloakFbxPath;
+                return preferred;
+            }
+
+            if (AssetDatabase.IsValidFolder(BossCloakModelFolder))
+            {
+                string[] guids = AssetDatabase.FindAssets("t:Model", new[] { BossCloakModelFolder });
+                for (int i = 0; i < guids.Length; i++)
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+                    if (string.IsNullOrEmpty(path)) continue;
+                    GameObject model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                    if (model != null)
+                    {
+                        resolvedPath = path;
+                        return model;
+                    }
+                }
+            }
+
+            resolvedPath = string.Empty;
+            return null;
+        }
+
+        /// <summary>
+        /// 建立／更新消光暗黑布料 URP Lit 材質（Assets/Materials/Table3D/BossInk/Mat_BossCloakMatte.mat）：
+        /// 保留原始 BaseColor / Normal 貼圖（留住胸前古銅扣環與布料皺褶），並壓低 Smoothness=0.07、Metallic=0 與深炭黑灰 BaseColor 徹底消除塑膠亮光。
+        /// </summary>
+        private static Material CreateOrUpdateBossCloakMatteMaterial(GameObject cloakPrefab)
+        {
+            EnsureFolderExists("Assets", "Materials");
+            EnsureFolderExists("Assets/Materials", "Table3D");
+            EnsureFolderExists("Assets/Materials/Table3D", "BossInk");
+
+            Texture baseMap = null;
+            Texture bumpMap = null;
+
+            // 先從 FBX 內嵌或外部重映射材質讀取原始貼圖
+            Renderer[] prefabRenderers = cloakPrefab.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < prefabRenderers.Length && (baseMap == null || bumpMap == null); i++)
+            {
+                Material[] mats = prefabRenderers[i].sharedMaterials;
+                if (mats == null) continue;
+                for (int m = 0; m < mats.Length; m++)
+                {
+                    Material src = mats[m];
+                    if (src == null) continue;
+                    if (baseMap == null && src.HasProperty("_BaseMap")) baseMap = src.GetTexture("_BaseMap");
+                    if (baseMap == null && src.HasProperty("_MainTex")) baseMap = src.GetTexture("_MainTex");
+                    if (bumpMap == null && src.HasProperty("_BumpMap")) bumpMap = src.GetTexture("_BumpMap");
+                }
+            }
+
+            // 若 FBX 材質未抓到貼圖，直接從 Boss/Ink 目錄載入 basecolor / normal
+            if (AssetDatabase.IsValidFolder(BossCloakModelFolder) && (baseMap == null || bumpMap == null))
+            {
+                string[] texGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { BossCloakModelFolder });
+                for (int i = 0; i < texGuids.Length; i++)
+                {
+                    string path = AssetDatabase.GUIDToAssetPath(texGuids[i]);
+                    string lower = path.ToLowerInvariant();
+                    if (baseMap == null && lower.Contains("basecolor")) baseMap = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                    if (bumpMap == null && lower.Contains("normal")) bumpMap = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                }
+            }
+
+            string matPath = $"{BossMaterialsFolder}/Mat_BossCloakMatte.mat";
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            else if (mat.shader != shader)
+            {
+                mat.shader = shader;
+            }
+
+            if (baseMap != null)
+            {
+                mat.SetTexture("_BaseMap", baseMap);
+                mat.SetTexture("_MainTex", baseMap);
+            }
+
+            if (bumpMap != null)
+            {
+                mat.SetTexture("_BumpMap", bumpMap);
+                mat.SetFloat("_BumpScale", 1.15f);
+                mat.EnableKeyword("_NORMALMAP");
+            }
+
+            // 強制設為完全不透明（Opaque, Alpha = 1.0），徹底關閉任何透明混合模式
+            mat.SetFloat("_Surface", 0f);
+            mat.SetFloat("_Blend", 0f);
+            mat.SetFloat("_AlphaClip", 0f);
+            mat.SetFloat("_ZWrite", 1f);
+            mat.SetFloat("_SrcBlend", (float)BlendMode.One);
+            mat.SetFloat("_DstBlend", (float)BlendMode.Zero);
+            mat.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            mat.SetFloat("_DstBlendAlpha", (float)BlendMode.Zero);
+            mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.SetOverrideTag("RenderType", "Opaque");
+            mat.renderQueue = (int)RenderQueue.Geometry;
+
+            // 保留原始 _BaseMap / _BumpMap，設定自然深灰乘色（避免乘上偏暗貼圖變死黑）＋ 低反光消光布料（Smoothness = 0.10, Metallic = 0）
+            Color naturalDarkTint = new Color(0.62f, 0.64f, 0.68f, 1f);
+            mat.SetColor("_BaseColor", naturalDarkTint);
+            mat.SetColor("_Color", naturalDarkTint);
+            mat.SetFloat("_Smoothness", 0.10f);
+            mat.SetFloat("_Metallic", 0.0f);
+            mat.SetFloat("_EnvironmentReflections", 0.0f);
+            mat.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            mat.DisableKeyword("_EMISSION");
+            mat.SetColor("_EmissionColor", Color.black);
+            EditorUtility.SetDirty(mat);
+            return mat;
+        }
+
+        private static void StripExternalCloakComponents(GameObject root)
+        {
+            if (root == null) return;
+            foreach (Camera c in root.GetComponentsInChildren<Camera>(true)) Object.DestroyImmediate(c);
+            foreach (Light l in root.GetComponentsInChildren<Light>(true)) Object.DestroyImmediate(l);
+            foreach (Animator a in root.GetComponentsInChildren<Animator>(true)) Object.DestroyImmediate(a);
+            foreach (AudioListener al in root.GetComponentsInChildren<AudioListener>(true)) Object.DestroyImmediate(al);
+            foreach (Collider col in root.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(col);
+        }
+
+        private static void NormalizeCloakAndComputeHoodCavity(
+            GameObject cloakInstance,
+            Transform bodyPivot,
+            float targetHeight,
+            out float hoodCenterY,
+            out float hoodDepthZ,
+            out float uniformScale)
+        {
+            hoodCenterY = targetHeight * 0.78f;
+            hoodDepthZ = -0.055f;
+            uniformScale = 1f;
+
+            Renderer[] renderers = cloakInstance.GetComponentsInChildren<Renderer>(true);
+            if (renderers == null || renderers.Length == 0) return;
+
+            Bounds bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+
+            float rawHeight = Mathf.Max(0.0001f, bounds.size.y);
+            uniformScale = targetHeight / rawHeight;
+            cloakInstance.transform.localScale = Vector3.one * uniformScale;
+
+            // 縮放後重新計算世界包圍盒，將水平置中並讓底部貼齊 BodyPivot y = 0
+            bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+
+            Vector3 localCenter = bodyPivot.InverseTransformPoint(bounds.center);
+            Vector3 localMin = bodyPivot.InverseTransformPoint(bounds.min);
+            Vector3 localMax = bodyPivot.InverseTransformPoint(bounds.max);
+            float minY = Mathf.Min(localMin.y, localMax.y);
+            float maxY = Mathf.Max(localMin.y, localMax.y);
+            float minZ = Mathf.Min(localMin.z, localMax.z);
+
+            // 掉頭後父節點已繞 Y 180°，需將 BodyPivot 空間的位移轉成父節點本地空間再套用
+            Vector3 offsetInBodySpace = new Vector3(localCenter.x, minY, localCenter.z);
+            Transform cloakParent = cloakInstance.transform.parent;
+            Vector3 offsetInParent = cloakParent != null
+                ? cloakParent.InverseTransformVector(bodyPivot.TransformVector(offsetInBodySpace))
+                : offsetInBodySpace;
+            cloakInstance.transform.localPosition -= offsetInParent;
+
+            // 歸一化直立後的空洞兜帽開口正中央並稍微往牌桌方向（-Z）前移，確保雙眼完全不被帽緣或內部網格遮擋
+            float finalHeight = Mathf.Max(0.1f, maxY - minY);
+            float frontExtentZ = Mathf.Abs(localCenter.z - minZ);
+            hoodCenterY = finalHeight * 0.78f;
+            hoodDepthZ = -Mathf.Clamp(frontExtentZ * 0.64f, 0.068f, 0.148f);
+        }
+
         private static Transform BuildSingleEye(string name, Transform parent, Vector3 localPos, float diameter, BossFxMaterials mats, out Renderer pupilRenderer)
         {
             GameObject eyePivot = CreateChild(name, parent);
             eyePivot.transform.localPosition = localPos;
             eyePivot.transform.localEulerAngles = new Vector3(0f, 180f, 0f); // 預設 +Z 面向 -Z 玩家方向
 
-            // 深暗眼窩球體
-            CreateNoColliderPrimitive("EyeSocket", PrimitiveType.Sphere, eyePivot.transform,
-                localPos: Vector3.zero,
-                localScale: new Vector3(diameter * 1.15f, diameter * 0.86f, diameter * 0.86f),
-                material: mats.EyeSocket, castShadows: false);
-
-            // 發光 HDR 瞳孔（置於 +Z 前緣，隨 LookAt 轉動清晰可見）
+            // 純粹保留發光 HDR 瞳孔（完全移除舊黑球眼窩，清晰懸浮於兜帽陰影中並隨 LookAt 轉動）
             GameObject pupil = CreateNoColliderPrimitive("PupilHDR", PrimitiveType.Sphere, eyePivot.transform,
-                localPos: new Vector3(0f, 0f, diameter * 0.36f),
-                localScale: new Vector3(diameter * 0.62f, diameter * 0.56f, diameter * 0.38f),
+                localPos: new Vector3(0f, 0f, diameter * 0.12f),
+                localScale: new Vector3(diameter * 0.78f, diameter * 0.66f, diameter * 0.46f),
                 material: mats.EyePupilHdr, castShadows: false);
             pupilRenderer = pupil.GetComponent<MeshRenderer>();
             pupilRenderer.receiveShadows = false;
             return eyePivot.transform;
         }
 
+        private static void DestroyAllChildrenNamed(Transform parent, string childName)
+        {
+            if (parent == null) return;
+            Transform existing;
+            while ((existing = parent.Find(childName)) != null)
+            {
+                Undo.DestroyObjectImmediate(existing.gameObject);
+            }
+        }
+
         private static ParticleSystem BuildStage3InkAuraParticles(Transform parent, Material inkMat)
         {
             GameObject psObj = CreateChild("Stage3InkAura_PS", parent);
-            psObj.transform.localPosition = new Vector3(0f, 0.14f, 0.02f);
+            psObj.transform.localPosition = new Vector3(0f, 0.44f, 0.18f);
             psObj.transform.localEulerAngles = new Vector3(-90f, 0f, 0f);
 
             ParticleSystem ps = psObj.AddComponent<ParticleSystem>();
@@ -391,20 +608,25 @@ namespace HoldemRoguelike.EditorTools
             ParticleSystem.MainModule main = ps.main;
             main.playOnAwake = false;
             main.loop = true;
-            main.duration = 3.0f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(1.4f, 2.2f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.06f, 0.14f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.028f, 0.056f);
-            main.startColor = new Color(0.14f, 0.07f, 0.24f, 0.65f);
+            main.duration = 3.5f;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(2.0f, 3.2f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.17f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.16f);
+            main.startColor = new Color(0.16f, 0.07f, 0.26f, 0.62f);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 24;
+            main.maxParticles = 42;
 
             ParticleSystem.EmissionModule em = ps.emission;
-            em.rateOverTime = 8f;
+            em.rateOverTime = 12f;
 
             ParticleSystem.ShapeModule shape = ps.shape;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(0.55f, 0.18f, 0.16f);
+            shape.scale = new Vector3(0.95f, 0.24f, 0.18f);
+
+            ParticleSystem.SizeOverLifetimeModule sizeOver = ps.sizeOverLifetime;
+            sizeOver.enabled = true;
+            AnimationCurve sizeCurve = new AnimationCurve(new Keyframe(0f, 0.7f), new Keyframe(0.55f, 1.35f), new Keyframe(1f, 1.75f));
+            sizeOver.size = new ParticleSystem.MinMaxCurve(1f, sizeCurve);
 
             ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
             col.enabled = true;
@@ -921,6 +1143,24 @@ namespace HoldemRoguelike.EditorTools
         {
             SerializedProperty prop = so.FindProperty(propName);
             if (prop != null) prop.intValue = value;
+        }
+
+        private static void SetFloat(SerializedObject so, string propName, float value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.floatValue = value;
+        }
+
+        private static void SetVector3(SerializedObject so, string propName, Vector3 value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.vector3Value = value;
+        }
+
+        private static void SetColor(SerializedObject so, string propName, Color value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.colorValue = value;
         }
 
         #endregion

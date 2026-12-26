@@ -8,7 +8,7 @@ using UnityEngine.UI;
 /// </summary>
 public class TableItemProps3D : MonoBehaviour
 {
-    [SerializeField] private TableItemPropSlot3D[] propSlots = new TableItemPropSlot3D[4];
+    [SerializeField] private TableItemPropSlot3D[] propSlots = new TableItemPropSlot3D[5];
     [SerializeField] private Button[] linked2DItemButtons = new Button[4];
     [SerializeField] private ItemVisualCatalog3D visualCatalog;
     [SerializeField] private Color buttonHighlightTint = new Color(0.42f, 0.34f, 0.16f, 1f);

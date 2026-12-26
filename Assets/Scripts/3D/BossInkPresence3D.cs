@@ -1,18 +1,33 @@
 using UnityEngine;
 
 /// <summary>
-/// 階段 6（步驟 21-B）第一區域 Boss「墨」與小怪／菁英的 3D 對面暗影輪廓與「追視」眼球系統。
-/// - 零額外即時 Light：雙眼與菁英單眼以 MaterialPropertyBlock HDR Emission 發光（配合 Bloom）。
-/// - 依敵人與遭遇階段（墨 1/2/3 戰、沾墨學徒、墨眼監場）動態切換體型比例、前傾壓迫度、觸鬚頻率、瞳色與終戰黑墨微粒。
-/// - 支援 FocusOnCard(Transform) 讓雙眼平滑轉向死死盯住被【追視】鎖定的 3D 卡牌；解除後恢復游移盯視玩家。
+/// 階段 6（步驟 21-B）第一區域 Boss「墨」與小怪／菁英的 3D 連帽斗篷實體模型與「追視」眼球系統。
+/// - 支援外部 3D 連帽斗篷 FBX（Assets/Art/Models/Boss/Ink/），自動套用 URP Lit 消光暗黑布料覆寫（Smoothness 0.05~0.1、Metallic 0），消除亮面塑膠反光並保留古銅扣環輪廓。
+/// - 零額外即時 Light：兜帽陰影內的雙眼／菁英單眼以 MaterialPropertyBlock HDR Emission 發光（配合 Bloom）。
+/// - 依敵人與遭遇階段（墨 1/2/3 戰、沾墨學徒、墨眼監場）動態切換體型比例、前傾壓迫度、瞳色與暗影黑墨微粒；發動【追視】時雙眼平滑 LookAt 死盯目標 Card3D。
 /// </summary>
 public class BossInkPresence3D : MonoBehaviour
 {
     [Header("Root & Silhouette References")]
     [SerializeField] private GameObject presenceRoot;
     [SerializeField] private Transform bodyPivot;
-    [SerializeField] private Transform[] tentacleRoots = new Transform[4];
-    [SerializeField] private Transform[] tentacleTips = new Transform[4];
+    [SerializeField] private GameObject cloakModelPrefab;
+    [SerializeField] private Transform cloakModelMount;
+    [SerializeField] private Vector3 cloakLocalEuler = new Vector3(90f, 0f, 0f);
+    [SerializeField] private Vector3 cloakMountEuler = new Vector3(0f, 180f, 0f);
+    [SerializeField] private Renderer[] cloakRenderers = new Renderer[0];
+    [SerializeField] private Light rimLight;
+
+    [Header("Matte Dark Cloth Material Overrides (URP Lit)")]
+    [SerializeField] private bool applyMatteClothOverrides = true;
+    [SerializeField] private Color cloakBaseColorTint = new Color(0.62f, 0.64f, 0.68f, 1f); // 保留原貼圖的自然深灰調（不死黑、不透明）
+    [SerializeField, Range(0f, 0.25f)] private float cloakSmoothness = 0.10f;
+    [SerializeField, Range(0f, 1f)] private float cloakMetallic = 0.0f;
+
+    [Header("Hood Interior Eye Alignment")]
+    [SerializeField] private Vector3 dualEyesCenterLocalPos = new Vector3(0f, 0.6786f, -0.148f);
+    [SerializeField] private float dualEyeHalfSpacing = 0.048f;
+    [SerializeField] private Vector3 eliteEyeLocalPos = new Vector3(0f, 0.6786f, -0.156f);
 
     [Header("Dual Eyes & Elite Single Eye (HDR Emission, No Light)")]
     [SerializeField] private GameObject dualEyesGroup;
@@ -33,74 +48,122 @@ public class BossInkPresence3D : MonoBehaviour
     [SerializeField] private Vector3 tableCenterLookPoint = new Vector3(0f, 0.82f, -0.04f);
 
     [Header("Eye HDR Colors")]
-    [SerializeField] private Color stage1EyeColor = new Color(0.32f, 0.78f, 0.90f, 1f);    // 微亮冰青
-    [SerializeField] private Color stage2EyeColor = new Color(0.68f, 0.34f, 1.0f, 1f);     // 銳利冷紫
-    [SerializeField] private Color stage3EyeColor = new Color(0.84f, 0.28f, 1.0f, 1f);     // 熾烈冷紫青
-    [SerializeField] private Color mobEyeColor = new Color(0.28f, 0.64f, 0.72f, 1f);
-    [SerializeField] private Color eliteEyeColor = new Color(0.76f, 0.30f, 1.0f, 1f);
+    [SerializeField] private Color stage1EyeColor = new Color(0.28f, 0.84f, 1.0f, 1f);     // 明亮冰藍青
+    [SerializeField] private Color stage2EyeColor = new Color(0.66f, 0.36f, 1.0f, 1f);     // 銳利冷紫
+    [SerializeField] private Color stage3EyeColor = new Color(0.84f, 0.30f, 1.0f, 1f);     // 熾烈冷紫青
+    [SerializeField] private Color mobEyeColor = new Color(0.28f, 0.72f, 0.84f, 1f);
+    [SerializeField] private Color eliteEyeColor = new Color(0.76f, 0.32f, 1.0f, 1f);
 
     private static readonly int BaseColorPropId = Shader.PropertyToID("_BaseColor");
     private static readonly int EmissionColorPropId = Shader.PropertyToID("_EmissionColor");
+    private static readonly int SmoothnessPropId = Shader.PropertyToID("_Smoothness");
+    private static readonly int MetallicPropId = Shader.PropertyToID("_Metallic");
+
+    public bool HasCloakModel => cloakModelPrefab != null;
 
     private MaterialPropertyBlock eyePropBlock;
-    private Quaternion[] tentacleBaseRots;
-    private Quaternion[] tentacleTipBaseRots;
-    private bool baseCaptured;
+    private MaterialPropertyBlock cloakPropBlock;
 
-    // 動態壓迫度目標參數
+    // 動態壓迫度目標參數（嚴格等比例縮放，並朝 -Z 玩家方向微幅前傾 8°~12° 營造俯視壓迫感）
     private bool isVisibleInBattle;
     private Vector3 targetBodyScale = Vector3.one;
     private Vector3 targetBodyLocalPos = Vector3.zero;
-    private float tentacleSwaySpeed = 0.4f;
-    private float tentacleSwayAmp = 2.5f;
-    private Color targetEyeColor = new Color(0.32f, 0.78f, 0.90f, 1f);
-    private float targetEyeHdr = 1.45f;
+    private float targetLeanForwardDeg = 10f;
+    private Color targetEyeColor = new Color(0.28f, 0.84f, 1.0f, 1f);
+    private float targetEyeHdr = 2.15f;
     private bool eyesDowncast;
     private Transform focusedCardTarget;
 
     private void Awake()
     {
         eyePropBlock = new MaterialPropertyBlock();
-        CaptureTentacleBaselines();
+        cloakPropBlock = new MaterialPropertyBlock();
+        SyncCloakVisibilityAndMatteMaterial();
+        ApplyEyeLocalOffsets();
         if (presenceRoot != null)
         {
             presenceRoot.SetActive(false);
         }
+        if (rimLight != null)
+        {
+            rimLight.enabled = false;
+        }
     }
 
-    private void CaptureTentacleBaselines()
+    private void OnValidate()
     {
-        if (baseCaptured) return;
-        if (tentacleRoots != null)
+        ApplyEyeLocalOffsets();
+        if (Application.isPlaying)
         {
-            tentacleBaseRots = new Quaternion[tentacleRoots.Length];
-            for (int i = 0; i < tentacleRoots.Length; i++)
+            SyncCloakVisibilityAndMatteMaterial();
+        }
+    }
+
+    public void SyncCloakVisibilityAndMatteMaterial()
+    {
+        if (cloakModelMount != null)
+        {
+            // 父節點控制繞 Y 軸 180° 轉正（不與 FBX 自身 X=90 軸向打架）
+            cloakModelMount.localEulerAngles = cloakMountEuler;
+            if (cloakModelMount.childCount > 0)
             {
-                if (tentacleRoots[i] != null) tentacleBaseRots[i] = tentacleRoots[i].localRotation;
+                cloakModelMount.GetChild(0).localEulerAngles = cloakLocalEuler;
             }
         }
-        if (tentacleTips != null)
+
+        if (!applyMatteClothOverrides || cloakRenderers == null || cloakRenderers.Length == 0)
         {
-            tentacleTipBaseRots = new Quaternion[tentacleTips.Length];
-            for (int i = 0; i < tentacleTips.Length; i++)
-            {
-                if (tentacleTips[i] != null) tentacleTipBaseRots[i] = tentacleTips[i].localRotation;
-            }
+            return;
         }
-        baseCaptured = true;
+
+        if (cloakPropBlock == null) cloakPropBlock = new MaterialPropertyBlock();
+        float clampedSmoothness = Mathf.Clamp(cloakSmoothness, 0.05f, 0.18f);
+        float clampedMetallic = Mathf.Clamp01(cloakMetallic);
+        Color opaqueTint = new Color(cloakBaseColorTint.r, cloakBaseColorTint.g, cloakBaseColorTint.b, 1f);
+
+        for (int i = 0; i < cloakRenderers.Length; i++)
+        {
+            Renderer r = cloakRenderers[i];
+            if (r == null) continue;
+            r.GetPropertyBlock(cloakPropBlock);
+            cloakPropBlock.SetColor(BaseColorPropId, opaqueTint);
+            cloakPropBlock.SetFloat(SmoothnessPropId, clampedSmoothness);
+            cloakPropBlock.SetFloat(MetallicPropId, clampedMetallic);
+            r.SetPropertyBlock(cloakPropBlock);
+        }
+    }
+
+    public void ApplyEyeLocalOffsets()
+    {
+        if (leftEyePivot != null)
+        {
+            leftEyePivot.localPosition = dualEyesCenterLocalPos + new Vector3(-dualEyeHalfSpacing, 0f, 0f);
+        }
+        if (rightEyePivot != null)
+        {
+            rightEyePivot.localPosition = dualEyesCenterLocalPos + new Vector3(dualEyeHalfSpacing, 0f, 0f);
+        }
+        if (eliteEyePivot != null)
+        {
+            eliteEyePivot.localPosition = eliteEyeLocalPos;
+        }
     }
 
     /// <summary>
-    /// 依敵人 ID、遭遇階段與是否在戰鬥中動態切換暗影體型、前傾、觸鬚律動、瞳色與終戰黑墨粒子。
+    /// 依敵人 ID、遭遇階段與是否在戰鬥中動態切換斗篷等比縮放、前傾壓迫度、瞳色與終戰黑墨粒子。
     /// </summary>
     public void SetEnemyPresentation(string enemyId, int encounterStage, bool inBattle)
     {
-        CaptureTentacleBaselines();
         isVisibleInBattle = inBattle;
 
         if (presenceRoot != null && presenceRoot.activeSelf != inBattle)
         {
             presenceRoot.SetActive(inBattle);
+        }
+
+        if (rimLight != null)
+        {
+            rimLight.enabled = inBattle;
         }
 
         if (!inBattle)
@@ -118,69 +181,62 @@ public class BossInkPresence3D : MonoBehaviour
         SetObjActive(dualEyesGroup, !isElite);
         SetObjActive(eliteSingleEyeGroup, isElite);
 
-        // 切換 4 條觸鬚可見性（小怪僅露 2 條較短觸鬚）
-        SetTentacleCountVisible(isMob ? 2 : 4);
-
         if (isMob)
         {
-            targetBodyScale = new Vector3(0.78f, 0.78f, 0.78f);
+            targetBodyScale = Vector3.one * 0.80f;
             targetBodyLocalPos = new Vector3(0f, -0.02f, 0.04f);
-            tentacleSwaySpeed = 0.75f;
-            tentacleSwayAmp = 4.0f;
+            targetLeanForwardDeg = 6f;
             targetEyeColor = mobEyeColor;
-            targetEyeHdr = 1.35f;
+            targetEyeHdr = 1.75f;
             eyesDowncast = true;
             SetStage3ParticlesActive(false);
         }
         else if (isElite)
         {
-            targetBodyScale = new Vector3(0.92f, 0.94f, 0.92f);
+            targetBodyScale = Vector3.one * 0.94f;
             targetBodyLocalPos = new Vector3(0f, 0.0f, 0.01f);
-            tentacleSwaySpeed = 1.45f;
-            tentacleSwayAmp = 7.0f;
+            targetLeanForwardDeg = 9f;
             targetEyeColor = eliteEyeColor;
-            targetEyeHdr = 2.35f;
+            targetEyeHdr = 2.75f;
             eyesDowncast = false;
-            SetStage3ParticlesActive(false);
+            SetStage3ParticlesActive(true);
         }
         else if (encounterStage >= 3 || id.EndsWith("_3"))
         {
-            // 墨・第 3 戰終局完全體：微微前傾擴大 1.12x、強觸鬚蠕動、熾烈紫青眼、啟用上升黑墨粒子
-            targetBodyScale = new Vector3(1.12f, 1.12f, 1.12f);
-            targetBodyLocalPos = new Vector3(0f, 0.02f, -0.045f);
-            tentacleSwaySpeed = 2.35f;
-            tentacleSwayAmp = 11.5f;
+            // 墨・第 3 戰終局完全體：等比放大 1.08x、前傾 12°、熾烈紫青眼、背後黑紫暗影霧氣全開
+            targetBodyScale = Vector3.one * 1.08f;
+            targetBodyLocalPos = new Vector3(0f, 0.01f, -0.04f);
+            targetLeanForwardDeg = 12f;
             targetEyeColor = stage3EyeColor;
-            targetEyeHdr = 2.65f;
+            targetEyeHdr = 3.10f;
             eyesDowncast = false;
             SetStage3ParticlesActive(true);
         }
         else if (encounterStage == 2 || id.EndsWith("_2"))
         {
-            // 墨・第 2 戰（追視）：雙眼轉銳利冷紫、觸鬚加快
+            // 墨・第 2 戰（追視）：前傾 10°、雙眼轉銳利冷紫、背後黑紫霧氣湧動
             targetBodyScale = Vector3.one;
             targetBodyLocalPos = new Vector3(0f, 0.0f, -0.015f);
-            tentacleSwaySpeed = 1.60f;
-            tentacleSwayAmp = 8.5f;
+            targetLeanForwardDeg = 10f;
             targetEyeColor = stage2EyeColor;
-            targetEyeHdr = 2.15f;
+            targetEyeHdr = 2.65f;
             eyesDowncast = false;
-            SetStage3ParticlesActive(false);
+            SetStage3ParticlesActive(true);
         }
         else
         {
-            // 墨・第 1 戰（墨蝕）：靜坐陰影、觸鬚幾乎靜止、雙眼微亮低垂
+            // 墨・第 1 戰（墨蝕）：前傾 8° 俯視牌桌、明亮藍青雙眼、背後低調黑紫霧氣
             targetBodyScale = Vector3.one;
             targetBodyLocalPos = Vector3.zero;
-            tentacleSwaySpeed = 0.35f;
-            tentacleSwayAmp = 2.2f;
+            targetLeanForwardDeg = 8.5f;
             targetEyeColor = stage1EyeColor;
-            targetEyeHdr = 1.45f;
+            targetEyeHdr = 2.15f;
             eyesDowncast = true;
-            SetStage3ParticlesActive(false);
+            SetStage3ParticlesActive(true);
         }
 
         ApplyEyeEmission(targetEyeColor, targetEyeHdr);
+        SyncCloakVisibilityAndMatteMaterial();
     }
 
     /// <summary>
@@ -202,7 +258,7 @@ public class BossInkPresence3D : MonoBehaviour
         float t = Time.time;
         float smooth = 1f - Mathf.Exp(-5.5f * dt);
 
-        // 1. 暗影身軀低頻呼吸與階段前傾／縮放過渡
+        // 1. 暗影身軀低頻呼吸、朝 -Z 玩家方向微幅前傾（8°~12°）與等比縮放過渡
         if (bodyPivot != null)
         {
             float breatheY = Mathf.Sin(t * 1.15f) * 0.008f;
@@ -211,36 +267,12 @@ public class BossInkPresence3D : MonoBehaviour
                 bodyPivot.localPosition,
                 targetBodyLocalPos + new Vector3(0f, breatheY, 0f),
                 smooth);
+            Quaternion desiredLean = Quaternion.Euler(-targetLeanForwardDeg, 0f, 0f);
+            bodyPivot.localRotation = Quaternion.Slerp(bodyPivot.localRotation, desiredLean, smooth);
         }
 
-        // 2. 4 條分段暗墨觸鬚正弦波緩慢蠕動
-        UpdateTentacles(t);
-
-        // 3. 雙眼／單眼 LookAt（追視鎖定牌 vs 玩家鏡頭與桌心游移）
+        // 2. 雙眼／單眼 LookAt（追視鎖定牌 vs 玩家鏡頭與桌心游移）
         UpdateEyeGaze(dt, t);
-    }
-
-    private void UpdateTentacles(float t)
-    {
-        if (tentacleRoots == null || tentacleBaseRots == null) return;
-
-        for (int i = 0; i < tentacleRoots.Length; i++)
-        {
-            Transform root = tentacleRoots[i];
-            if (root == null || !root.gameObject.activeSelf) continue;
-
-            float phase = i * 1.45f;
-            float sideSign = (i % 2 == 0) ? 1f : -1f;
-            float swayZ = Mathf.Sin(t * tentacleSwaySpeed + phase) * tentacleSwayAmp * sideSign;
-            float swayX = Mathf.Cos(t * tentacleSwaySpeed * 0.72f + phase) * (tentacleSwayAmp * 0.45f);
-            root.localRotation = tentacleBaseRots[i] * Quaternion.Euler(swayX, 0f, swayZ);
-
-            if (tentacleTips != null && i < tentacleTips.Length && tentacleTips[i] != null && tentacleTipBaseRots != null)
-            {
-                float tipZ = Mathf.Sin(t * tentacleSwaySpeed + phase - 0.85f) * (tentacleSwayAmp * 1.35f) * sideSign;
-                tentacleTips[i].localRotation = tentacleTipBaseRots[i] * Quaternion.Euler(swayX * 0.8f, 0f, tipZ);
-            }
-        }
     }
 
     private void UpdateEyeGaze(float dt, float t)
@@ -307,18 +339,6 @@ public class BossInkPresence3D : MonoBehaviour
         eyePropBlock.SetColor(BaseColorPropId, baseCol);
         eyePropBlock.SetColor(EmissionColorPropId, hdrCol);
         r.SetPropertyBlock(eyePropBlock);
-    }
-
-    private void SetTentacleCountVisible(int visibleCount)
-    {
-        if (tentacleRoots == null) return;
-        for (int i = 0; i < tentacleRoots.Length; i++)
-        {
-            if (tentacleRoots[i] != null)
-            {
-                tentacleRoots[i].gameObject.SetActive(i < visibleCount);
-            }
-        }
     }
 
     private void SetStage3ParticlesActive(bool active)

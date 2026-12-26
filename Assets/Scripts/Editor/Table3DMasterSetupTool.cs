@@ -707,7 +707,15 @@ namespace HoldemRoguelike.EditorTools
             if (FindComponentInScene<PresentationHotkeyController>(scene) == null) issues.Add("缺少組件：PresentationHotkeyController");
             if (FindComponentInScene<BattlePresenter3D>(scene) == null) issues.Add("缺少組件：BattlePresenter3D");
             if (FindComponentInScene<TableCandleSystem3D>(scene) == null) issues.Add("缺少組件：TableCandleSystem3D");
-            if (FindComponentInScene<BossInkPresence3D>(scene) == null) issues.Add("缺少組件：BossInkPresence3D");
+            BossInkPresence3D bossPresence = FindComponentInScene<BossInkPresence3D>(scene);
+            if (bossPresence == null)
+            {
+                issues.Add("缺少組件：BossInkPresence3D");
+            }
+            else if (!bossPresence.HasCloakModel)
+            {
+                issues.Add("BossInkPresence3D.cloakModelPrefab 未綁定（請確認 Assets/Art/Models/Boss/Ink/ 內含斗篷 FBX）");
+            }
             if (FindComponentInScene<Table3DCameraController>(scene) == null) issues.Add("缺少組件：Table3DCameraController");
 
             TableItemProps3D props = FindComponentInScene<TableItemProps3D>(scene);

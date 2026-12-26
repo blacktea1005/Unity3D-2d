@@ -212,8 +212,9 @@ namespace HoldemRoguelike.EditorTools
                 EnemyWax = CreateOrUpdateLitMat("Mat_EnemyCandleWax.mat", HexColor("#1B1628"), smoothness: 0.18f, metallic: 0.05f),
                 Wick = CreateOrUpdateLitMat("Mat_CandleWick.mat", HexColor("#141416"), smoothness: 0.05f, metallic: 0.0f),
                 FlameHdr = CreateOrUpdateLitMat("Mat_FlameHDR.mat", HexColor("#FF9E2C"), smoothness: 0.15f, metallic: 0.0f, emission: HexColor("#FF9E2C") * 1.85f),
-                PlayerSmoke = CreateOrUpdateSmokeParticleMat("Mat_PlayerSmokeParticle.mat", new Color(0.64f, 0.72f, 0.80f, 0.46f)),
-                EnemySmoke = CreateOrUpdateSmokeParticleMat("Mat_EnemySmokeParticle.mat", new Color(0.14f, 0.10f, 0.22f, 0.56f))
+                PlayerSmoke = CreateOrUpdateSmokeParticleMat("Mat_PlayerSmokeParticle.mat", new Color(0.72f, 0.80f, 0.88f, 0.62f)),
+                // 強化敵方遠端熄火青煙明度與不透明度（淡青灰），避免深黑材質與背後暗牆相乘後在 31° 遠距視角消失
+                EnemySmoke = CreateOrUpdateSmokeParticleMat("Mat_EnemySmokeParticle.mat", new Color(0.72f, 0.88f, 0.96f, 0.80f))
             };
         }
 
@@ -412,20 +413,26 @@ namespace HoldemRoguelike.EditorTools
             ParticleSystem.MainModule main = ps.main;
             main.playOnAwake = false;
             main.loop = false;
-            main.duration = 1.2f;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(0.85f, 1.25f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.11f, 0.22f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.022f, 0.042f);
+            main.duration = isEnemyInkFlame ? 1.55f : 1.25f;
+            main.startLifetime = isEnemyInkFlame
+                ? new ParticleSystem.MinMaxCurve(1.10f, 1.55f)
+                : new ParticleSystem.MinMaxCurve(0.85f, 1.25f);
+            main.startSpeed = isEnemyInkFlame
+                ? new ParticleSystem.MinMaxCurve(0.16f, 0.30f)
+                : new ParticleSystem.MinMaxCurve(0.12f, 0.23f);
+            main.startSize = isEnemyInkFlame
+                ? new ParticleSystem.MinMaxCurve(0.042f, 0.075f)
+                : new ParticleSystem.MinMaxCurve(0.026f, 0.048f);
             main.startColor = isEnemyInkFlame
-                ? new Color(0.22f, 0.16f, 0.34f, 0.72f)
-                : new Color(0.68f, 0.76f, 0.84f, 0.65f);
+                ? new Color(0.80f, 0.92f, 0.98f, 0.90f)
+                : new Color(0.74f, 0.82f, 0.90f, 0.72f);
             main.simulationSpace = ParticleSystemSimulationSpace.World;
-            main.maxParticles = 14;
+            main.maxParticles = isEnemyInkFlame ? 24 : 16;
 
             ParticleSystem.EmissionModule emission = ps.emission;
             emission.enabled = true;
             emission.rateOverTime = 0f;
-            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, 7) });
+            emission.SetBursts(new[] { new ParticleSystem.Burst(0f, isEnemyInkFlame ? (short)14 : (short)8) });
 
             ParticleSystem.ShapeModule shape = ps.shape;
             shape.enabled = true;

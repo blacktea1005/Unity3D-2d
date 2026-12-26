@@ -200,6 +200,10 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
     private void HandleHandRaisedStateChanged(bool isRaised)
     {
         GetCandleSystem()?.SetRaisedState(isRaised);
+        if (isRaised && battlePanel != null && battlePanel.activeInHierarchy)
+        {
+            GetCameraController()?.PlayRaisePulse();
+        }
     }
 
     private void HandleBattleEnemyEntered(EnemyProfile profile, int encounterStage)
@@ -277,7 +281,8 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
             TableItemProps3D props = GetTableItemProps();
             if (props != null && !props.IsAnySlotConsuming)
             {
-                int expected = gm.Inventory != null ? Mathf.Min(gm.Inventory.Count, 4) : 0;
+                int slotCapacity = props.PropSlots != null ? props.PropSlots.Length : 4;
+                int expected = gm.Inventory != null ? Mathf.Min(gm.Inventory.Count, slotCapacity) : 0;
                 if (props.ActivePropCount != expected)
                 {
                     props.SyncInventory(gm.Inventory, true);
@@ -578,6 +583,7 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
     public IEnumerator PlayDealSequence(List<ICardView> playerViews, List<ICardView> communityViews, List<ICardView> enemyViews)
     {
         ClearHoveredCard();
+        GetCameraController()?.SetShowdownPushActive(false);
         SyncItemPropsNow(battlePanel != null && battlePanel.activeInHierarchy);
         yield return AcquirePresentationSlot();
         try
@@ -748,6 +754,7 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
     public IEnumerator PlayShowdownRevealSequence(List<ICardView> enemyViews)
     {
         ClearHoveredCard();
+        GetCameraController()?.SetShowdownPushActive(true);
         yield return AcquirePresentationSlot();
         try
         {
@@ -804,13 +811,21 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
                 }
                 if (isPlayerWin)
                 {
-                    camCtrl?.PlayShowdownFocus(isCrit);
-                    camCtrl?.PlayDamageShake(isCrit ? 1.15f : 0.65f);
+                    bool isHeavyHit = isCrit || finalDamage >= 4;
+                    if (isHeavyHit)
+                    {
+                        camCtrl?.PlayShowdownFocus(isCrit);
+                        camCtrl?.PlayShake(isCrit ? 1.20f : 0.85f, isCrit ? 0.25f : 0.20f);
+                    }
+                    else
+                    {
+                        camCtrl?.PlayShake(0.50f, 0.16f);
+                    }
                 }
                 else
                 {
-                    camCtrl?.PlayShowdownFocus(false);
-                    camCtrl?.PlayDamageShake(Mathf.Clamp(0.65f + finalDamage * 0.18f, 0.7f, 1.5f));
+                    float hitIntensity = Mathf.Clamp(0.45f + finalDamage * 0.14f, 0.45f, 1.15f);
+                    camCtrl?.PlayShake(hitIntensity, finalDamage >= 4 ? 0.22f : 0.17f);
                 }
 
                 RectTransform hitTarget = isPlayerWin ? bossHpFeedbackTarget : playerHpFeedbackTarget;

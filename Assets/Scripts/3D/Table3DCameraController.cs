@@ -18,17 +18,18 @@ public class Table3DCameraController : MonoBehaviour
     [SerializeField] private GameObject lookUpHintObject;
 
     [Header("Base Framing Pose (Calibrated by Editor Tool)")]
-    [SerializeField] private Vector3 baseWorldPosition = new Vector3(0.24f, 1.66f, -1.80f);
-    [SerializeField] private Vector3 baseWorldEuler = new Vector3(31f, 0f, 0f);
+    [SerializeField] private Vector3 baseWorldPosition = new Vector3(0.24f, 1.74f, -1.96f);
+    [SerializeField] private Vector3 baseWorldEuler = new Vector3(27f, 0f, 0f);
+    [SerializeField] private float baseFov = 40f;
 
-    [Header("Idle Mouse Parallax")]
-    [SerializeField] private float idleYawMax = 3.5f;
-    [SerializeField] private float idlePitchMax = 2.0f;
-    [SerializeField] private float idlePosShiftMax = 0.03f;
-    [SerializeField] private float parallaxSmoothSpeed = 6.5f;
+    [Header("Idle Mouse Micro-Parallax")]
+    [SerializeField] private float idleYawMax = 1.5f;
+    [SerializeField] private float idlePitchMax = 0.8f;
+    [SerializeField] private float idlePosShiftMax = 0.015f;
+    [SerializeField] private float parallaxSmoothSpeed = 6.0f;
 
     [Header("Right-Click / W Look-Up Around Room")]
-    [SerializeField] private float lookUpPitchOffset = -45f;
+    [SerializeField] private float lookUpPitchOffset = -41f;
     [SerializeField] private float lookUpYawMax = 14f;
     [SerializeField] private float lookUpPitchFineMax = 6.0f;
     [SerializeField] private float lookUpEnterSpeed = 8.0f;
@@ -40,30 +41,51 @@ public class Table3DCameraController : MonoBehaviour
     [SerializeField] private float lookUpHudFadeOutSpeed = 10f;
     [SerializeField] private float lookUpHudFadeInSpeed = 12f; // 放開後約 0.25s 平滑復原
 
-    [Header("Cinematic Micro-Shot Settings")]
-    [SerializeField] private float showdownPushDistance = 0.12f;
+    [Header("Cinematic Micro-Shot & Shake Settings")]
+    [SerializeField] private float showdownFovOffset = -3.5f;
+    [SerializeField] private float showdownHoldPushZ = 0.07f;
+    [SerializeField] private float showdownPushSmoothSpeed = 5.5f;
+    [SerializeField] private float showdownPushDistance = 0.10f;
+    [SerializeField] private float raisePulsePushDistance = 0.035f;
+    [SerializeField] private float raisePulseFovOffset = -1.0f;
     [SerializeField] private float bossGlancePitchOffset = -5.0f;
     [SerializeField] private float bossGlanceHoldDuration = 0.35f;
+    [SerializeField] private float shakePosAmplitude = 0.016f;
+    [SerializeField] private float shakeRollAmplitude = 0.85f;
+    [SerializeField] private float shakeNoiseFrequency = 26f;
 
     public bool IsLookingUp { get; private set; }
 
+    private Camera managedCamera;
     private Vector3 currentPosOffset;
     private float currentYaw;
     private float currentPitchOffset;
     private float currentHudAlpha = 1f;
 
-    // 微運鏡疊加狀態
+    // 微運鏡疊加狀態（全部以 Additive Offset 疊加在基準值上，歸位絕不漂移）
+    private bool showdownPushActive;
+    private float currentShowdownFovOffset;
+    private float currentShowdownHoldZ;
     private float focusPushOffset;
+    private float pulseFovOffset;
     private float glancePitchOffset;
     private Vector3 shakePosOffset;
     private float shakeRollOffset;
+    private float shakeSeed;
 
     private Coroutine focusRoutine;
+    private Coroutine raisePulseRoutine;
     private Coroutine glanceRoutine;
     private Coroutine shakeRoutine;
 
     private void Awake()
     {
+        managedCamera = GetComponent<Camera>();
+        if (managedCamera != null && managedCamera.fieldOfView > 1f)
+        {
+            baseFov = managedCamera.fieldOfView;
+        }
+        shakeSeed = Random.Range(1f, 97f);
         ApplyPoseImmediate();
     }
 
@@ -84,6 +106,8 @@ public class Table3DCameraController : MonoBehaviour
 
     private void LateUpdate()
     {
+        float dt = Time.deltaTime;
+        bool inBattle = battlePanel != null && battlePanel.activeInHierarchy;
         bool canInteract = CanRunInteractiveCamera();
 
         if (lookUpHintObject != null && lookUpHintObject.activeSelf != canInteract)
@@ -91,16 +115,33 @@ public class Table3DCameraController : MonoBehaviour
             lookUpHintObject.SetActive(canInteract);
         }
 
+        // 開牌推近（FOV 縮小 + Z 軸微前推）在戰鬥內持續平滑過渡；離開戰鬥立刻平滑退回
+        float targetShowdownFov = (inBattle && showdownPushActive) ? showdownFovOffset : 0f;
+        float targetShowdownZ = (inBattle && showdownPushActive) ? showdownHoldPushZ : 0f;
+        float pushSmooth = 1f - Mathf.Exp(-showdownPushSmoothSpeed * dt);
+        currentShowdownFovOffset = Mathf.Lerp(currentShowdownFovOffset, targetShowdownFov, pushSmooth);
+        currentShowdownHoldZ = Mathf.Lerp(currentShowdownHoldZ, targetShowdownZ, pushSmooth);
+
         if (!canInteract)
         {
-            if (IsLookingUp || currentYaw != 0f || currentPitchOffset != 0f || currentPosOffset.sqrMagnitude > 0.000001f || currentHudAlpha < 0.999f)
+            // 開啟地圖、商店、規則、成就、暫停或結算橫幅時，平滑將滑鼠微視差歸零，但保留結算推近與震鏡演出
+            IsLookingUp = false;
+            UpdateHudFade(false, dt);
+
+            float returnSmooth = 1f - Mathf.Exp(-lookUpReturnSpeed * dt);
+            currentYaw = Mathf.Lerp(currentYaw, 0f, returnSmooth);
+            currentPitchOffset = Mathf.Lerp(currentPitchOffset, 0f, returnSmooth);
+            currentPosOffset = Vector3.Lerp(currentPosOffset, Vector3.zero, returnSmooth);
+
+            if (!inBattle)
             {
-                ResetOffsetsImmediate();
+                showdownPushActive = false;
             }
+
+            ApplyComposedPose();
             return;
         }
 
-        float dt = Time.deltaTime;
         bool holdingLookUp = IsLookUpInputHeld();
         IsLookingUp = holdingLookUp;
 
@@ -157,10 +198,14 @@ public class Table3DCameraController : MonoBehaviour
     {
         StopCinematicCoroutines();
         IsLookingUp = false;
+        showdownPushActive = false;
         currentYaw = 0f;
         currentPitchOffset = 0f;
         currentPosOffset = Vector3.zero;
+        currentShowdownFovOffset = 0f;
+        currentShowdownHoldZ = 0f;
         focusPushOffset = 0f;
+        pulseFovOffset = 0f;
         glancePitchOffset = 0f;
         shakePosOffset = Vector3.zero;
         shakeRollOffset = 0f;
@@ -208,6 +253,10 @@ public class Table3DCameraController : MonoBehaviour
     {
         transform.position = baseWorldPosition;
         transform.rotation = Quaternion.Euler(baseWorldEuler);
+        if (managedCamera != null)
+        {
+            managedCamera.fieldOfView = baseFov;
+        }
     }
 
     private void ApplyComposedPose()
@@ -215,7 +264,7 @@ public class Table3DCameraController : MonoBehaviour
         Quaternion baseRot = Quaternion.Euler(baseWorldEuler);
         Vector3 forward = baseRot * Vector3.forward;
 
-        Vector3 composedPos = baseWorldPosition + currentPosOffset + forward * focusPushOffset + shakePosOffset;
+        Vector3 composedPos = baseWorldPosition + currentPosOffset + forward * (currentShowdownHoldZ + focusPushOffset) + shakePosOffset;
         Vector3 composedEuler = new Vector3(
             baseWorldEuler.x + currentPitchOffset + glancePitchOffset,
             baseWorldEuler.y + currentYaw,
@@ -223,12 +272,36 @@ public class Table3DCameraController : MonoBehaviour
 
         transform.position = composedPos;
         transform.rotation = Quaternion.Euler(composedEuler);
+
+        if (managedCamera != null)
+        {
+            managedCamera.fieldOfView = Mathf.Clamp(baseFov + currentShowdownFovOffset + pulseFovOffset, 24f, 65f);
+        }
     }
 
     #region Cinematic Micro-Shot APIs
 
     /// <summary>
-    /// 開牌結算微推鏡（約 0.12m），玩家觸發大牌暴擊（葫蘆以上）額外疊加 0.18s 短促微震動。
+    /// 開牌結算推近切換：進入開牌翻牌階段設 true（FOV 縮小 3.5° ＋ Z 軸微前推），下一手發牌設 false 平滑退回基準視角。
+    /// </summary>
+    public void SetShowdownPushActive(bool active)
+    {
+        showdownPushActive = active;
+    }
+
+    /// <summary>
+    /// 加注瞬間的短促前頓與微震，呼應命火蠟燭竄高與燃焰音效張力。
+    /// </summary>
+    public void PlayRaisePulse()
+    {
+        if (!gameObject.activeInHierarchy) return;
+        if (raisePulseRoutine != null) StopCoroutine(raisePulseRoutine);
+        raisePulseRoutine = StartCoroutine(RaisePulseCoroutine());
+        PlayShake(0.38f, 0.15f);
+    }
+
+    /// <summary>
+    /// 開牌結算微推鏡強調，玩家觸發大牌暴擊（葫蘆／同花／四條／同花順）額外疊加俐落衝擊微震。
     /// </summary>
     public void PlayShowdownFocus(bool isCrit)
     {
@@ -238,13 +311,21 @@ public class Table3DCameraController : MonoBehaviour
     }
 
     /// <summary>
-    /// 玩家或 Boss 扣血瞬間的輕微震鏡回饋。
+    /// Perlin Noise 阻尼衰減微震 API（克制不頭暈，供扣血／蠟燭熄滅／大牌暴擊呼叫）。
     /// </summary>
-    public void PlayDamageShake(float intensity)
+    public void PlayShake(float intensity, float duration = 0.22f)
     {
         if (!gameObject.activeInHierarchy) return;
         if (shakeRoutine != null) StopCoroutine(shakeRoutine);
-        shakeRoutine = StartCoroutine(DamageShakeCoroutine(Mathf.Clamp(intensity, 0.2f, 2.0f), 0.20f));
+        shakeRoutine = StartCoroutine(DamageShakeCoroutine(Mathf.Clamp(intensity, 0.15f, 2.0f), Mathf.Clamp(duration, 0.08f, 0.55f)));
+    }
+
+    /// <summary>
+    /// 相容舊呼叫入口，轉發至 PlayShake。
+    /// </summary>
+    public void PlayDamageShake(float intensity)
+    {
+        PlayShake(intensity, 0.20f);
     }
 
     /// <summary>
@@ -274,8 +355,7 @@ public class Table3DCameraController : MonoBehaviour
 
         if (isCrit)
         {
-            if (shakeRoutine != null) StopCoroutine(shakeRoutine);
-            shakeRoutine = StartCoroutine(DamageShakeCoroutine(1.25f, 0.18f));
+            PlayShake(1.20f, 0.24f);
         }
 
         yield return new WaitForSeconds(holdDur);
@@ -324,20 +404,60 @@ public class Table3DCameraController : MonoBehaviour
         glanceRoutine = null;
     }
 
+    private IEnumerator RaisePulseCoroutine()
+    {
+        float inDur = 0.10f;
+        float outDur = 0.22f;
+
+        float elapsed = 0f;
+        while (elapsed < inDur)
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / inDur);
+            float eased = 1f - Mathf.Pow(1f - t, 3f);
+            focusPushOffset = Mathf.Lerp(0f, raisePulsePushDistance, eased);
+            pulseFovOffset = Mathf.Lerp(0f, raisePulseFovOffset, eased);
+            yield return null;
+        }
+
+        elapsed = 0f;
+        float startPush = focusPushOffset;
+        float startFov = pulseFovOffset;
+        while (elapsed < outDur)
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / outDur);
+            float eased = t * t * (3f - 2f * t);
+            focusPushOffset = Mathf.Lerp(startPush, 0f, eased);
+            pulseFovOffset = Mathf.Lerp(startFov, 0f, eased);
+            yield return null;
+        }
+
+        focusPushOffset = 0f;
+        pulseFovOffset = 0f;
+        raisePulseRoutine = null;
+    }
+
     private IEnumerator DamageShakeCoroutine(float intensity, float duration)
     {
         float elapsed = 0f;
-        float maxPos = 0.018f * intensity;
-        float maxRoll = 0.95f * intensity;
+        float maxPos = shakePosAmplitude * intensity;
+        float maxRoll = shakeRollAmplitude * intensity;
+        shakeSeed += 13.7f;
 
         while (elapsed < duration)
         {
             elapsed += Time.deltaTime;
-            float damper = 1f - Mathf.Clamp01(elapsed / duration);
-            float sx = Mathf.Sin(elapsed * 72f) * maxPos * damper;
-            float sy = Mathf.Cos(elapsed * 59f) * maxPos * 0.65f * damper;
-            shakePosOffset = new Vector3(sx, sy, 0f);
-            shakeRollOffset = Mathf.Sin(elapsed * 64f) * maxRoll * damper;
+            float remain = 1f - Mathf.Clamp01(elapsed / duration);
+            float damper = remain * remain; // 二次阻尼衰減：起手俐落、收尾平順不頭暈
+            float sample = elapsed * shakeNoiseFrequency;
+
+            float nx = (Mathf.PerlinNoise(shakeSeed, sample) * 2f - 1f) * maxPos * damper;
+            float ny = (Mathf.PerlinNoise(shakeSeed + 31.3f, sample) * 2f - 1f) * maxPos * 0.72f * damper;
+            float nRoll = (Mathf.PerlinNoise(shakeSeed + 67.1f, sample) * 2f - 1f) * maxRoll * damper;
+
+            shakePosOffset = new Vector3(nx, ny, 0f);
+            shakeRollOffset = nRoll;
             yield return null;
         }
 
@@ -349,6 +469,7 @@ public class Table3DCameraController : MonoBehaviour
     private void StopCinematicCoroutines()
     {
         if (focusRoutine != null) { StopCoroutine(focusRoutine); focusRoutine = null; }
+        if (raisePulseRoutine != null) { StopCoroutine(raisePulseRoutine); raisePulseRoutine = null; }
         if (glanceRoutine != null) { StopCoroutine(glanceRoutine); glanceRoutine = null; }
         if (shakeRoutine != null) { StopCoroutine(shakeRoutine); shakeRoutine = null; }
     }

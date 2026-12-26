@@ -192,15 +192,15 @@ public class LifeFlameCandle3D : MonoBehaviour
     /// <summary>
     /// 切換蠟燭三態：Lit（正常點燃）、Extinguished（熄滅但保留完整燭身可重燃）、RemovedMaxHp（上限扣除壓扁為焦黑殘蠟）。
     /// </summary>
-    public void SetVisualState(CandleVisualState newState, bool animateTransition)
+    public void SetVisualState(CandleVisualState newState, bool animateTransition, bool forceSmoke = false)
     {
         EnsureInitialized();
         CandleVisualState prevState = CurrentState;
         CurrentState = newState;
 
-        bool triggerSmoke = animateTransition &&
+        bool triggerSmoke = forceSmoke || (animateTransition &&
             ((prevState == CandleVisualState.Lit && newState != CandleVisualState.Lit) ||
-             (prevState == CandleVisualState.Extinguished && newState == CandleVisualState.RemovedMaxHp));
+             (prevState == CandleVisualState.Extinguished && newState == CandleVisualState.RemovedMaxHp)));
 
         switch (newState)
         {
