@@ -2352,7 +2352,7 @@ namespace HoldemRoguelike.EditorTools
             CreateTMPText(
                 "InspectorTags_Text",
                 panelObj.transform,
-                text: "對手：墨（第 1 次相遇）",
+                text: "對手：墨",
                 font: font,
                 fontSize: 18f,
                 color: new Color(0.49f, 0.78f, 1.0f, 1f),
@@ -2636,7 +2636,7 @@ namespace HoldemRoguelike.EditorTools
             CreateTMPText(
                 "SpeakerName_Text",
                 barObj.transform,
-                text: "墨（第 1 次相遇）",
+                text: "墨",
                 font: font,
                 fontSize: 30f,
                 color: new Color(1.0f, 0.86f, 0.48f, 1f),

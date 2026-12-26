@@ -207,7 +207,7 @@ public class GameManager : MonoBehaviour
     // 本手道具增益狀態（每手開局重設）
     private bool mirrorUpgradedRaiseBonusActive;
     private bool waxSealUpgradedActive;
-    private bool soulPactDamageBonusActive;
+    private int soulPactBonusDamageThisHand;
     private bool blockPreShowdownEnemyAbilityThisHand;
     private bool hasWildcardThisHand;
     private bool jokerUpgradedHealActive;
@@ -241,6 +241,7 @@ public class GameManager : MonoBehaviour
     public event Action<IReadOnlyList<ItemInstance>> OnInventoryChanged;
     public event Action<InspectTargetKind, int> OnInspectHoverChanged;
     public event Action<int> OnItemSlotConsumed;
+    public event Action OnInkClothGranted;
 
     public int PlayerHP => playerHP;
     public int MaxPlayerHP => maxPlayerHP;
@@ -952,10 +953,24 @@ public class GameManager : MonoBehaviour
         if (bossInkEncounter3 == null || string.IsNullOrEmpty(bossInkEncounter3.displayName))
             bossInkEncounter3 = EnemyProfile.CreateInkBossEncounter(3);
 
+        // 清除舊版場景序列化殘留的「（第 X 次相遇）」括號字樣，保留純粹角色名稱
+        SanitizeBossDisplayName(bossInkEncounter1);
+        SanitizeBossDisplayName(bossInkEncounter2);
+        SanitizeBossDisplayName(bossInkEncounter3);
+
         // 若場景原本已序列化舊版 Boss Profile，補齊定稿過場台詞與副標（不覆蓋已指定的立繪）
         EnemyProfile.PopulateDefaultBossIntroIfEmpty(bossInkEncounter1, 1);
         EnemyProfile.PopulateDefaultBossIntroIfEmpty(bossInkEncounter2, 2);
         EnemyProfile.PopulateDefaultBossIntroIfEmpty(bossInkEncounter3, 3);
+    }
+
+    private static void SanitizeBossDisplayName(EnemyProfile profile)
+    {
+        if (profile == null || string.IsNullOrEmpty(profile.displayName)) return;
+        if (profile.displayName.Contains("相遇") || profile.displayName.Contains("遭遇"))
+        {
+            profile.displayName = "墨";
+        }
     }
 
     public EnemyProfile GetEnemyProfile(EnemyCategory category, int bossEncounter = 1)
@@ -1270,7 +1285,7 @@ public class GameManager : MonoBehaviour
         // 重設本手道具增益旗標
         mirrorUpgradedRaiseBonusActive = false;
         waxSealUpgradedActive = false;
-        soulPactDamageBonusActive = false;
+        soulPactBonusDamageThisHand = 0;
         blockPreShowdownEnemyAbilityThisHand = false;
         hasWildcardThisHand = false;
         jokerUpgradedHealActive = false;
@@ -1348,9 +1363,9 @@ public class GameManager : MonoBehaviour
 
         if (uiManager != null)
         {
-            string enemyName = currentEnemy != null ? currentEnemy.displayName : $"墨（第 {inkEncounterCount} 次相遇）";
+            string enemyName = currentEnemy != null ? currentEnemy.displayName : "墨";
             uiManager.UpdateBossInfo(enemyName, bossHP, bossMaxHP);
-            uiManager.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
+            uiManager.UpdateBetStake(currentStake, isRaisedThisHand, BuildBetStakeBonusNote());
         }
 
         // 階段 1 演出：全背面依序發牌（絕不露出正面）
@@ -1441,7 +1456,7 @@ public class GameManager : MonoBehaviour
 
         if (presenter != null && !string.IsNullOrEmpty(bossRaiseMsg))
         {
-            uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
+            uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, BuildBetStakeBonusNote());
             yield return StartCoroutine(presenter.PlayEnemyAbilitySequence("主動加注", bossViews, bossRaiseMsg));
         }
 
@@ -1449,10 +1464,10 @@ public class GameManager : MonoBehaviour
 
         if (uiManager != null)
         {
-            string enemyName = currentEnemy != null ? currentEnemy.displayName : $"墨（第 {inkEncounterCount} 次相遇）";
+            string enemyName = currentEnemy != null ? currentEnemy.displayName : "墨";
             uiManager.UpdateBossInfo(enemyName, bossHP, bossMaxHP);
             uiManager.UpdateIntentDesc(BuildIntentAndAltarSummary());
-            uiManager.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
+            uiManager.UpdateBetStake(currentStake, isRaisedThisHand, BuildBetStakeBonusNote());
 
             // 移除常態待機操作指引：僅在平手加倍生效或未播過場的首戰開場時閃現 1.5 秒單行短提示，其餘保持牌面清爽
             if (activeTieBonusThisHand != TieBonusType.None)
@@ -2071,20 +2086,36 @@ public class GameManager : MonoBehaviour
         {
             playerHP = Mathf.Max(1, playerHP - 1);
             tookDamageThisBattle = true;
+            AudioManager.Instance?.PlayCandleOut();
             table3DController?.TriggerPlayerDamagePulse();
             RefreshTopBar();
             OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
         }
 
-        soulPactDamageBonusActive = true;
+        AudioManager.Instance?.PlayChipClink();
+        soulPactBonusDamageThisHand += 2;
         blockPreShowdownEnemyAbilityThisHand = true;
         OnItemSlotConsumed?.Invoke(slotIndex);
         inventory.RemoveAt(slotIndex);
         itemsUsedThisBattle++;
 
+        uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, BuildBetStakeBonusNote());
+
         string costNote = item.IsUpgraded ? "（強化免扣血）" : "（消耗 1 HP）";
-        uiManager?.UpdatePhaseMsg($"使用【{item.GetDisplayName()}】{costNote}！本手最終勝方傷害額外 +2 HP，且封鎖敵方開牌前能力！");
+        uiManager?.UpdatePhaseMsg($"使用【{item.GetDisplayName()}】{costNote}！本手最終勝方傷害額外 +{soulPactBonusDamageThisHand} HP，且封鎖敵方開牌前能力！");
         UpdateInteractionStates();
+    }
+
+    private string BuildBetStakeBonusNote()
+    {
+        string tieNote = GetTieBonusShortLabel(activeTieBonusThisHand);
+        string soulNote = soulPactBonusDamageThisHand > 0 ? $"噬魂+{soulPactBonusDamageThisHand}傷" : null;
+
+        if (!string.IsNullOrEmpty(tieNote) && !string.IsNullOrEmpty(soulNote))
+        {
+            return $"{tieNote}・{soulNote}";
+        }
+        return !string.IsNullOrEmpty(soulNote) ? soulNote : tieNote;
     }
 
     private bool HasValidTargetForCardShifterClip(bool isUpgraded)
@@ -3526,7 +3557,7 @@ public class GameManager : MonoBehaviour
         currentStake = raisedDamage;
         OnHandRaisedStateChanged?.Invoke(true);
         AudioManager.Instance?.PlayRaiseFlame();
-        uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
+        uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, BuildBetStakeBonusNote());
         uiManager?.UpdatePhaseMsg($"你主動加注！本手賭注升至 {currentStake} 血（單手雙方合計限加注一次）。");
         UpdateInteractionStates();
     }
@@ -3818,7 +3849,7 @@ public class GameManager : MonoBehaviour
         bool blockedByAltarWeakHand = cmp > 0 && forbidHighCardWin && isWeakHand;
         bool blockedByEliteImmunity = cmp > 0 && !blockedByAltarWeakHand && foe.immuneToHighCardAndOnePair && isWeakHand;
 
-        int soulPactBonus = soulPactDamageBonusActive ? 2 : 0;
+        int soulPactBonus = soulPactBonusDamageThisHand;
         int debtCollectorBonus = hasDebtCollectorCurse ? 1 : 0;
 
         bool resolvedPlayerWin = false;
@@ -3843,6 +3874,7 @@ public class GameManager : MonoBehaviour
             activeTieBonusThisHand = TieBonusType.None;
             table3DController?.TriggerPlayerDamagePulse();
 
+            if (soulPactBonus > 0) resolvedLogs.Add($"噬魂+{soulPactBonus}傷");
             if (debtCollectorBonus > 0) resolvedLogs.Add("債主追殺+1傷");
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             RefreshTopBar();
@@ -3988,6 +4020,7 @@ public class GameManager : MonoBehaviour
             activeTieBonusThisHand = TieBonusType.None;
             table3DController?.TriggerPlayerDamagePulse();
 
+            if (soulPactBonus > 0) resolvedLogs.Add($"噬魂+{soulPactBonus}傷");
             if (debtCollectorBonus > 0) resolvedLogs.Add("債主追殺+1傷");
             ResolveHoleCardShowdownEnchantments(playerWon: false, out _, resolvedLogs);
             RefreshTopBar();
@@ -4594,6 +4627,7 @@ public class GameManager : MonoBehaviour
         }
 
         RefreshItemBarUI();
+        OnInkClothGranted?.Invoke();
     }
 
     private void ClearTemporaryCopyCards()
@@ -4934,6 +4968,7 @@ public class GameManager : MonoBehaviour
             SyncAllCardBackStyles();
             OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, false);
             OnHandRaisedStateChanged?.Invoke(isRaisedThisHand);
+            OnBattleEnemyEntered?.Invoke(currentEnemy, inkEncounterCount);
             OnInventoryChanged?.Invoke(inventory);
             UpdateInteractionStates();
             RefreshBattleInspector();
@@ -5041,6 +5076,7 @@ public class GameManager : MonoBehaviour
         if (hasSpiritSightBlessing) activeStates.Add("• 【靈視】每戰首手自動偷看 1 敵牌");
         if (hasHallucinationCurse) activeStates.Add("• 【致幻】每戰首手己方 1 手牌沾墨");
         if (activeBattleTempBlankCards > 0) activeStates.Add($"• 碎鏡廢牌：本戰混入 {activeBattleTempBlankCards} 張");
+        if (soulPactBonusDamageThisHand > 0) activeStates.Add($"• 【噬魂籌碼】本手勝方傷害 +{soulPactBonusDamageThisHand} HP，封鎖開牌前能力");
 
         string statusSummary = activeStates.Count > 0 ? string.Join("\n", activeStates) : "• 無特殊狀態";
         int remainingHandDeck = currentHandPlayerDeck != null ? currentHandPlayerDeck.RemainingCount : masterPlayerDeck.Count;
@@ -5057,6 +5093,52 @@ public class GameManager : MonoBehaviour
             _ => null
         };
     }
+
+#if UNITY_EDITOR
+    #region Editor-Only F12 Quick Item Testing Helpers
+
+    public void DebugGrantItemForTesting(ItemType type, bool isUpgraded)
+    {
+        ItemInstance item = new ItemInstance(type, isUpgraded);
+        if (inventory.Count >= maxInventorySize)
+        {
+            inventory[inventory.Count - 1] = item;
+        }
+        else
+        {
+            inventory.Add(item);
+        }
+
+        UpdateInteractionStates();
+        uiManager?.UpdatePhaseMsg($"[F12 測試] 已發放【{item.GetDisplayName()}】至道具欄！");
+    }
+
+    public void DebugClearInventoryForTesting()
+    {
+        ResetItemTargetState();
+        inventory.Clear();
+        UpdateInteractionStates();
+        uiManager?.UpdatePhaseMsg("[F12 測試] 已清空道具欄。");
+    }
+
+    public void DebugFillPlayerHpForTesting()
+    {
+        playerHP = maxPlayerHP;
+        RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, false);
+        uiManager?.UpdatePhaseMsg($"[F12 測試] 已補滿生命至 {playerHP}/{maxPlayerHP} HP。");
+    }
+
+    public void DebugSetPlayerHpForTesting(int targetHp)
+    {
+        playerHP = Mathf.Clamp(targetHp, 1, maxPlayerHP);
+        RefreshTopBar();
+        OnPlayerHealthChanged?.Invoke(playerHP, maxPlayerHP, true);
+        uiManager?.UpdatePhaseMsg($"[F12 測試] 已將生命設為 {playerHP}/{maxPlayerHP} HP。");
+    }
+
+    #endregion
+#endif
 
     #endregion
 

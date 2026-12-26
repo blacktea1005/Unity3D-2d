@@ -1737,6 +1737,14 @@ public class LocationManager : MonoBehaviour
         if (optionBText != null) optionBText.text = optBLabel;
         if (optionAButton != null) optionAButton.interactable = optAEnabled;
         if (optionBButton != null) optionBButton.interactable = optBEnabled;
+
+        // 防卡關保底：若極端情況下 A / B 兩選項皆因資源不足無法點擊，顯示離開按鈕避免軟鎖
+        if (!optAEnabled && !optBEnabled && eventContinueButton != null)
+        {
+            eventContinueButton.gameObject.SetActive(true);
+            TMP_Text contTmp = eventContinueButton.GetComponentInChildren<TMP_Text>(true);
+            if (contTmp != null) contTmp.text = "轉身離去";
+        }
     }
 
     private void SetEventButtonsInteractable(bool interactable)
@@ -1857,4 +1865,25 @@ public class LocationManager : MonoBehaviour
             (list[i], list[j]) = (list[j], list[i]);
         }
     }
+
+#if UNITY_EDITOR
+    /// <summary>
+    /// Editor F12 測試面板專用：直接開啟指定編號（1～8）的未知事件，供肉眼輪播驗收排版與選項。
+    /// </summary>
+    public void DebugOpenUnknownEventById(int eventId)
+    {
+        GameManager gm = GetGameManager();
+        if (gm == null) return;
+
+        currentLocation = LocationType.UnknownEvent;
+        currentEventId = Mathf.Clamp(eventId, 1, TotalUnknownEvents);
+        unknownEventResolved = false;
+
+        ResetEventPanelSubStates();
+        if (optionRerollButton != null) optionRerollButton.gameObject.SetActive(false);
+
+        GetUIManager()?.ShowEvent();
+        RefreshUnknownEventUI(gm);
+    }
+#endif
 }

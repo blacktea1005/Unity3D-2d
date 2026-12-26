@@ -84,6 +84,12 @@ namespace HoldemRoguelike.EditorTools
             // 5-4. 設定主選單 3D 活背景（半透明暗角遮罩 ＋ CanvasGroup ＋ 坐上牌桌一鏡到底運鏡綁定）
             Style3DStartMenuLiveBackdrop(activeScene, volumeHud);
 
+            // 5-5. 建立 Boss「墨」非阻塞暗黑字幕條 BossDialogue_Panel（僅於給予墨的擦拭布時觸發）
+            BuildAndWireBossDialogueUI(activeScene);
+
+            // 5-6. 修正 EventPanel 內文框與選項按鈕排版（確保 8 則未知事件與狀態列絕不破框）
+            Style3DEventPanelLayout(activeScene);
+
             // 6. 執行完整場景與 13 種道具幾何／外部模型一致性健檢
             List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
 
@@ -560,10 +566,15 @@ namespace HoldemRoguelike.EditorTools
                 bgmClip = LoadAudioClip("amb_dark_table");
             }
 
-            AudioClip battleAmbClip = LoadAudioClip("Ambient_BattleTable");
+            // 打牌環境軌改為純燭火燃燒聲（優先載入獨立燭火音檔 Ambient_CandleFire；若無則留空由 AudioManager 即時生成純燭火＋劈啪聲，絕不載入 Ambient_BattleTable 低頻底噪）
+            AudioClip battleCandleClip = LoadAudioClip("Ambient_CandleFire");
+            if (battleCandleClip == null)
+            {
+                battleCandleClip = LoadAudioClip("amb_candle_fire");
+            }
 
             AudioSource ambientSrc = EnsureChildAudioSource(rootObj.transform, "Ambient_AudioSource", loop: true, playOnAwake: true, defaultClip: bgmClip, defaultVolume: 0.40f);
-            AudioSource battleAmbientSrc = EnsureChildAudioSource(rootObj.transform, "BattleAmbient_AudioSource", loop: true, playOnAwake: false, defaultClip: battleAmbClip, defaultVolume: 0f);
+            AudioSource battleAmbientSrc = EnsureChildAudioSource(rootObj.transform, "BattleAmbient_AudioSource", loop: true, playOnAwake: false, defaultClip: battleCandleClip, defaultVolume: 0f);
             AudioSource sfxSrc = EnsureChildAudioSource(rootObj.transform, "Sfx_AudioSource", loop: false, playOnAwake: false, defaultClip: null, defaultVolume: 1.0f);
 
             SerializedObject so = new SerializedObject(audioMgr);
@@ -571,11 +582,11 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "battleAmbientSource", battleAmbientSrc);
             SetObjRef(so, "sfxSource", sfxSrc);
             SetFloatProp(so, "ambientBaseVolume", 0.40f);
-            SetFloatProp(so, "battleAmbientBaseVolume", 0.35f);
+            SetFloatProp(so, "battleCandleBaseVolume", 0.18f);
             SetFloatProp(so, "crossfadeDuration", 1.0f);
 
             SetObjRef(so, "ambDarkTable", bgmClip);
-            SetObjRef(so, "battleAmbientClip", battleAmbClip);
+            SetObjRef(so, "battleAmbientClip", battleCandleClip);
             SetObjRef(so, "sfxBellChime", LoadAudioClip("sfx_bell_chime"));
             SetObjRef(so, "sfxCandleOut", LoadAudioClip("sfx_candle_out"));
             SetObjRef(so, "sfxCardDeal", LoadAudioClip("sfx_card_deal"));
@@ -1488,6 +1499,319 @@ namespace HoldemRoguelike.EditorTools
             Image img = go.AddComponent<Image>();
             img.color = color;
             img.raycastTarget = false;
+        }
+
+        private static BossDialogueController BuildAndWireBossDialogueUI(Scene activeScene)
+        {
+            GameObject battlePanel = FindSceneObjectByName(activeScene, "BattlePanel");
+            if (battlePanel == null) return null;
+
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+            GameManager gm = FindComponentInScene<GameManager>(activeScene);
+            if (gm != null)
+            {
+                // 同步清理場景中已序列化的 Boss 名稱，移除舊版「（第 X 次相遇）」括號字樣
+                SerializedObject gmSo = new SerializedObject(gm);
+                string[] bossFields = { "bossInkEncounter1", "bossInkEncounter2", "bossInkEncounter3" };
+                bool gmChanged = false;
+                for (int i = 0; i < bossFields.Length; i++)
+                {
+                    SerializedProperty nameProp = gmSo.FindProperty($"{bossFields[i]}.displayName");
+                    if (nameProp != null && !string.IsNullOrEmpty(nameProp.stringValue) &&
+                        (nameProp.stringValue.Contains("相遇") || nameProp.stringValue.Contains("遭遇")))
+                    {
+                        nameProp.stringValue = "墨";
+                        gmChanged = true;
+                    }
+                }
+                if (gmChanged)
+                {
+                    gmSo.ApplyModifiedProperties();
+                    EditorUtility.SetDirty(gm);
+                }
+            }
+
+            DestroyAllChildrenNamed(battlePanel.transform, "BossDialogue_Panel");
+
+            // 於畫面中上方（靠近 Boss「墨」處，不遮擋手牌、公牌與操作鈕）建立非阻塞暗黑半透明字幕框
+            GameObject panel = CreateUIObject("BossDialogue_Panel", battlePanel.transform);
+            RectTransform rt = panel.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(0f, -112f);
+            rt.sizeDelta = new Vector2(780f, 86f);
+
+            Image bg = panel.AddComponent<Image>();
+            bg.sprite = uiSprite;
+            bg.type = Image.Type.Sliced;
+            bg.color = new Color(0.045f, 0.050f, 0.072f, 0.86f);
+            bg.raycastTarget = false;
+
+            Outline outline = panel.AddComponent<Outline>();
+            outline.effectColor = new Color(0.54f, 0.68f, 0.80f, 0.72f);
+            outline.effectDistance = new Vector2(1.4f, -1.4f);
+
+            CanvasGroup cg = panel.AddComponent<CanvasGroup>();
+            cg.alpha = 0f;
+            cg.interactable = false;
+            cg.blocksRaycasts = false;
+
+            // 說話者標籤「墨」（淡金／冷藍高質感小標）
+            TMP_Text speakerTmp = CreateCodexText(
+                "BossDialogueSpeaker_Text",
+                panel.transform,
+                font,
+                "墨",
+                18f,
+                new Color(0.76f, 0.86f, 0.96f, 0.96f),
+                TextAlignmentOptions.Center,
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(0.5f, 1f),
+                new Vector2(0f, -7f),
+                new Vector2(200f, 24f));
+            speakerTmp.fontStyle = FontStyles.Bold;
+
+            // 台詞文字（繁中 TMP 字型、自動縮放不換行爆框、raycastTarget = false）
+            TMP_Text lineTmp = CreateCodexText(
+                "BossDialogueLine_Text",
+                panel.transform,
+                font,
+                "「看不清底牌了？拿去擦吧……別輸得太難看。」",
+                22f,
+                new Color(0.95f, 0.92f, 0.86f, 0.98f),
+                TextAlignmentOptions.Center,
+                new Vector2(0f, 0f),
+                new Vector2(1f, 1f),
+                new Vector2(0.5f, 0.5f),
+                Vector2.zero,
+                Vector2.zero);
+            RectTransform lineRt = lineTmp.rectTransform;
+            lineRt.offsetMin = new Vector2(22f, 10f);
+            lineRt.offsetMax = new Vector2(-22f, -30f);
+            lineTmp.textWrappingMode = TextWrappingModes.Normal;
+            lineTmp.enableAutoSizing = true;
+            lineTmp.fontSizeMin = 16f;
+            lineTmp.fontSizeMax = 23f;
+
+            BossDialogueController controller = panel.AddComponent<BossDialogueController>();
+            SerializedObject so = new SerializedObject(controller);
+            SetObjRef(so, "canvasGroup", cg);
+            SetObjRef(so, "speakerText", speakerTmp);
+            SetObjRef(so, "dialogueText", lineTmp);
+            SetObjRef(so, "gameManager", gm);
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(controller);
+
+            return controller;
+        }
+
+        private static void Style3DEventPanelLayout(Scene activeScene)
+        {
+            GameObject eventPanel = FindSceneObjectByName(activeScene, "EventPanel");
+            if (eventPanel == null) return;
+
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
+            Sprite uiSprite = AssetDatabase.GetBuiltinExtraResource<Sprite>("UI/Skin/UISprite.psd");
+
+            // 1. 確保 EventPanel 最外層為純暗黑半透明遮罩（微透背後 3D 賭桌）
+            Image panelBg = eventPanel.GetComponent<Image>();
+            if (panelBg != null)
+            {
+                Undo.RecordObject(panelBg, "Style EventPanel Dark Veil");
+                panelBg.color = new Color(0.03f, 0.025f, 0.028f, 0.84f);
+            }
+
+            // 2. 先把核心互動／文字子物件暫時移回 EventPanel 根層，避免清理舊背景框時誤刪
+            Transform titleTrans = FindChildRecursive(eventPanel.transform, "EventTitle_Text");
+            Transform descTrans = FindChildRecursive(eventPanel.transform, "EventDesc_Text");
+            Transform buttonsBarTrans = FindChildRecursive(eventPanel.transform, "EventButtons_Bar");
+            Transform continueTrans = FindChildRecursive(eventPanel.transform, "EventContinue_Btn");
+            Transform smugglerTrans = FindChildRecursive(eventPanel.transform, "EventSmuggler_Bar");
+
+            if (titleTrans != null) Undo.SetTransformParent(titleTrans, eventPanel.transform, "Detach EventTitle_Text");
+            if (descTrans != null) Undo.SetTransformParent(descTrans, eventPanel.transform, "Detach EventDesc_Text");
+            if (buttonsBarTrans != null) Undo.SetTransformParent(buttonsBarTrans, eventPanel.transform, "Detach EventButtons_Bar");
+            if (continueTrans != null) Undo.SetTransformParent(continueTrans, eventPanel.transform, "Detach EventContinue_Btn");
+            if (smugglerTrans != null) Undo.SetTransformParent(smugglerTrans, eventPanel.transform, "Detach EventSmuggler_Bar");
+
+            // 3. 徹底移除多餘的藍色背景框（EventCard_Bg）與任何歷史殘留底板
+            string[] redundantBgNames =
+            {
+                "EventCard_Bg",
+                "EventContent_Frame",
+                "Background_Blue",
+                "InnerPanel",
+                "Overlay",
+                "ContentBg",
+                "EventBg"
+            };
+            for (int i = 0; i < redundantBgNames.Length; i++)
+            {
+                DestroyAllChildrenNamed(eventPanel.transform, redundantBgNames[i]);
+            }
+
+            // 4. 只保留單一統一的暗炭黑褐金邊底框 EventContent_Frame（一體包覆標題、內文與下方選項按鈕）
+            GameObject contentFrame = CreateUIObject("EventContent_Frame", eventPanel.transform);
+            contentFrame.transform.SetAsFirstSibling();
+            RectTransform frameRt = contentFrame.GetComponent<RectTransform>();
+            frameRt.anchorMin = new Vector2(0.5f, 0.5f);
+            frameRt.anchorMax = new Vector2(0.5f, 0.5f);
+            frameRt.pivot = new Vector2(0.5f, 0.5f);
+            frameRt.anchoredPosition = new Vector2(0f, -24f);
+            frameRt.sizeDelta = new Vector2(1520f, 740f);
+
+            Image frameBg = contentFrame.AddComponent<Image>();
+            frameBg.sprite = uiSprite;
+            frameBg.type = Image.Type.Sliced;
+            frameBg.color = new Color(0.085f, 0.072f, 0.068f, 0.96f);
+            frameBg.raycastTarget = false;
+
+            Outline frameOutline = contentFrame.AddComponent<Outline>();
+            frameOutline.effectColor = new Color(0.72f, 0.56f, 0.28f, 0.90f);
+            frameOutline.effectDistance = new Vector2(2.2f, -2.2f);
+
+            // 標題與內文間細古銅分隔線
+            GameObject divider = CreateUIObject("EventTitle_Divider", contentFrame.transform);
+            RectTransform divRt = divider.GetComponent<RectTransform>();
+            divRt.anchorMin = new Vector2(0f, 1f);
+            divRt.anchorMax = new Vector2(1f, 1f);
+            divRt.pivot = new Vector2(0.5f, 0.5f);
+            divRt.offsetMin = new Vector2(72f, -108f);
+            divRt.offsetMax = new Vector2(-72f, -106f);
+            Image divImg = divider.AddComponent<Image>();
+            divImg.color = new Color(0.72f, 0.56f, 0.28f, 0.48f);
+            divImg.raycastTarget = false;
+
+            // 5. 標題 EventTitle_Text 錨定於框內上方（左右內距 72px）
+            if (titleTrans is RectTransform titleRt)
+            {
+                Undo.SetTransformParent(titleTrans, contentFrame.transform, "Parent EventTitle_Text into EventContent_Frame");
+                Undo.RecordObject(titleRt, "Layout EventTitle_Text Padded");
+                titleRt.anchorMin = new Vector2(0f, 1f);
+                titleRt.anchorMax = new Vector2(1f, 1f);
+                titleRt.pivot = new Vector2(0.5f, 1f);
+                titleRt.offsetMin = new Vector2(72f, -94f);
+                titleRt.offsetMax = new Vector2(-72f, -24f);
+
+                TMP_Text t = titleTrans.GetComponent<TMP_Text>();
+                if (t != null)
+                {
+                    Undo.RecordObject(t, "Configure EventTitle_Text Wrap & AutoSize");
+                    if (font != null) t.font = font;
+                    t.alignment = TextAlignmentOptions.Center;
+                    t.textWrappingMode = TextWrappingModes.Normal;
+                    t.enableAutoSizing = true;
+                    t.fontSizeMin = 24f;
+                    t.fontSizeMax = 38f;
+                    t.color = new Color(0.98f, 0.88f, 0.58f, 1f);
+                    t.raycastTarget = false;
+                }
+            }
+
+            // 6. 內文與狀態列 EventDesc_Text（左右內距 72px，上下留白適中，自動換行＋縮放 18～26，絕不破框）
+            if (descTrans is RectTransform descRt)
+            {
+                Undo.SetTransformParent(descTrans, contentFrame.transform, "Parent EventDesc_Text into EventContent_Frame");
+                Undo.RecordObject(descRt, "Layout EventDesc_Text Padded");
+                descRt.anchorMin = Vector2.zero;
+                descRt.anchorMax = Vector2.one;
+                descRt.pivot = new Vector2(0.5f, 0.5f);
+                descRt.offsetMin = new Vector2(72f, 225f);
+                descRt.offsetMax = new Vector2(-72f, -128f);
+
+                TMP_Text d = descTrans.GetComponent<TMP_Text>();
+                if (d != null)
+                {
+                    Undo.RecordObject(d, "Configure EventDesc_Text Wrap & AutoSize");
+                    if (font != null) d.font = font;
+                    d.alignment = TextAlignmentOptions.Center;
+                    d.textWrappingMode = TextWrappingModes.Normal;
+                    d.enableAutoSizing = true;
+                    d.fontSizeMin = 18f;
+                    d.fontSizeMax = 26f;
+                    d.color = new Color(0.95f, 0.92f, 0.87f, 0.98f);
+                    d.raycastTarget = false;
+                }
+            }
+
+            // 7. 下方選項按鈕列 EventButtons_Bar 收入金邊底框內部下方（左右留白各 36px，底部保留安全間距）
+            if (buttonsBarTrans is RectTransform barRt)
+            {
+                Undo.SetTransformParent(buttonsBarTrans, contentFrame.transform, "Parent EventButtons_Bar into EventContent_Frame");
+                Undo.RecordObject(barRt, "Layout EventButtons_Bar Inside Frame");
+                barRt.anchorMin = new Vector2(0f, 0f);
+                barRt.anchorMax = new Vector2(1f, 0f);
+                barRt.pivot = new Vector2(0.5f, 0f);
+                barRt.offsetMin = new Vector2(36f, 44f);
+                barRt.offsetMax = new Vector2(-36f, 178f);
+
+                HorizontalLayoutGroup hlg = barRt.GetComponent<HorizontalLayoutGroup>();
+                if (hlg != null)
+                {
+                    Undo.RecordObject(hlg, "Tune EventButtons_Bar Spacing");
+                    hlg.childAlignment = TextAnchor.MiddleCenter;
+                    hlg.spacing = 32f;
+                }
+            }
+
+            if (continueTrans is RectTransform contRt)
+            {
+                Undo.SetTransformParent(continueTrans, contentFrame.transform, "Parent EventContinue_Btn into EventContent_Frame");
+                Undo.RecordObject(contRt, "Layout EventContinue_Btn Inside Frame");
+                contRt.anchorMin = new Vector2(0.5f, 0f);
+                contRt.anchorMax = new Vector2(0.5f, 0f);
+                contRt.pivot = new Vector2(0.5f, 0f);
+                contRt.anchoredPosition = new Vector2(0f, 54f);
+            }
+
+            if (smugglerTrans is RectTransform smugRt)
+            {
+                Undo.SetTransformParent(smugglerTrans, contentFrame.transform, "Parent EventSmuggler_Bar into EventContent_Frame");
+                Undo.RecordObject(smugRt, "Layout EventSmuggler_Bar Inside Frame");
+                smugRt.anchorMin = new Vector2(0.5f, 0f);
+                smugRt.anchorMax = new Vector2(0.5f, 0f);
+                smugRt.pivot = new Vector2(0.5f, 0f);
+                smugRt.anchoredPosition = new Vector2(0f, 36f);
+            }
+
+            // 8. 同步設定所有選項按鈕文字內距（左右 18px、上下 12px）、自動換行與縮放（16～22）
+            string[] btnNames = { "OptionA_Btn", "EventReroll_Btn", "OptionB_Btn" };
+            for (int i = 0; i < btnNames.Length; i++)
+            {
+                Transform btnTrans = FindChildRecursive(contentFrame.transform, btnNames[i]);
+                if (btnTrans == null) continue;
+
+                if (btnTrans is RectTransform btnRt)
+                {
+                    Undo.RecordObject(btnRt, $"Size {btnNames[i]}");
+                    btnRt.sizeDelta = new Vector2(460f, 122f);
+                }
+
+                TMP_Text btnTmp = btnTrans.GetComponentInChildren<TMP_Text>(true);
+                if (btnTmp != null)
+                {
+                    Undo.RecordObject(btnTmp, $"Configure {btnNames[i]} Text");
+                    if (font != null) btnTmp.font = font;
+                    btnTmp.textWrappingMode = TextWrappingModes.Normal;
+                    btnTmp.enableAutoSizing = true;
+                    btnTmp.fontSizeMin = 16f;
+                    btnTmp.fontSizeMax = 22f;
+                    btnTmp.alignment = TextAlignmentOptions.Center;
+
+                    RectTransform bTxtRt = btnTmp.rectTransform;
+                    if (bTxtRt != null)
+                    {
+                        Undo.RecordObject(bTxtRt, $"Pad {btnNames[i]} Text");
+                        bTxtRt.anchorMin = Vector2.zero;
+                        bTxtRt.anchorMax = Vector2.one;
+                        bTxtRt.offsetMin = new Vector2(18f, 12f);
+                        bTxtRt.offsetMax = new Vector2(-18f, -12f);
+                    }
+                }
+            }
         }
 
         private static void SetColorProp(SerializedObject so, string propName, Color value)

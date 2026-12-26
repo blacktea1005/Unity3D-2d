@@ -127,7 +127,7 @@ public class EnemyProfile
             {
                 areaId = DefaultArea1Id,
                 enemyId = "boss_ink_1",
-                displayName = "墨（第 1 次相遇）",
+                displayName = "墨",
                 category = EnemyCategory.Boss,
                 maxHP = 6,
                 goldReward = 8,
@@ -156,7 +156,7 @@ public class EnemyProfile
             {
                 areaId = DefaultArea1Id,
                 enemyId = "boss_ink_2",
-                displayName = "墨（第 2 次相遇）",
+                displayName = "墨",
                 category = EnemyCategory.Boss,
                 maxHP = 8,
                 goldReward = 10,
@@ -185,7 +185,7 @@ public class EnemyProfile
             {
                 areaId = DefaultArea1Id,
                 enemyId = "boss_ink_3",
-                displayName = "墨（第 3 次相遇）",
+                displayName = "墨",
                 category = EnemyCategory.Boss,
                 maxHP = 10,
                 goldReward = 12,
