@@ -208,6 +208,10 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
         GetBossPresence()?.SetEnemyPresentation(profile != null ? profile.enemyId : string.Empty, encounterStage, inBattle);
         GetCandleSystem()?.SetInBattleState(inBattle);
         SyncItemPropsNow(inBattle);
+        if (inBattle)
+        {
+            AudioManager.Instance?.PlayAmbientTable(0.8f);
+        }
     }
 
     private void SyncItemPropsNow(bool inBattle)
@@ -658,8 +662,9 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
                 uiManager?.UpdatePhaseMsg(message);
             }
 
-            // Boss 發動能力時鏡頭極短暫微抬頭（約 5°、0.35s）
+            // Boss 發動能力時鏡頭極短暫微抬頭（約 5°、0.35s）並播放潑墨音效
             GetCameraController()?.PlayBossGlance();
+            AudioManager.Instance?.PlayInkSplash();
 
             float duration = Scaled(enemyAbilityDuration);
             if (affectedViews != null)
@@ -787,11 +792,16 @@ public class BattlePresenter3D : MonoBehaviour, IBattlePresenter
         {
             float duration = Scaled(resolutionDuration);
 
-            // 1. 血量條回饋與 3D 電影微運鏡（開牌推鏡／暴擊微震／受傷震鏡）
+            // 1. 血量條回饋、開牌重音與 3D 電影微運鏡（開牌推鏡／暴擊微震／受傷震鏡）
             Table3DCameraController camCtrl = GetCameraController();
             if (!isTie && finalDamage > 0)
             {
                 bool isCrit = isPlayerWin && !string.IsNullOrEmpty(critLabel);
+                if (string.IsNullOrWhiteSpace(headlineOverride))
+                {
+                    bool isHeavyShowdown = isCrit || finalDamage >= 4;
+                    AudioManager.Instance?.PlayShowdownBoom(isHeavyShowdown);
+                }
                 if (isPlayerWin)
                 {
                     camCtrl?.PlayShowdownFocus(isCrit);

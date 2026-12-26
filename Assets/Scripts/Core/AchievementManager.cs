@@ -308,6 +308,7 @@ public static class AchievementManager
         PlayerPrefs.SetInt(KeyPrefix + id, 1);
         PlayerPrefs.Save();
         Debug.Log($"[Achievement] 解鎖成就：【{def.Title}】（{def.Id}）— {def.Description}");
+        AudioManager.Instance?.PlayBellChime();
         OnAchievementUnlocked?.Invoke(def);
         return true;
     }

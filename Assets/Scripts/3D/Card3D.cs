@@ -26,6 +26,8 @@ public class Card3D : MonoBehaviour, ICardView
     [SerializeField] private Image frontPaperBgImage;
     [SerializeField] private TMP_Text cornerRankText;
     [SerializeField] private TMP_Text cornerSuitText;
+    [SerializeField] private TMP_Text bottomCornerRankText;
+    [SerializeField] private TMP_Text bottomCornerSuitText;
     [SerializeField] private TMP_Text centerRankText;
     [SerializeField] private TMP_Text centerSuitText;
     [SerializeField] private GameObject enchantmentBadgeRoot;
@@ -229,6 +231,8 @@ public class Card3D : MonoBehaviour, ICardView
             yield return new WaitForSeconds(delay);
         }
 
+        AudioManager.Instance?.PlayCardDeal();
+
         float dur = Mathf.Max(0.05f, dealDuration);
         float elapsed = 0f;
         Quaternion startRot = transform.rotation;
@@ -308,6 +312,8 @@ public class Card3D : MonoBehaviour, ICardView
             yield break;
         }
 
+        AudioManager.Instance?.PlayCardFlip();
+
         float maxWait = Mathf.Max(0.45f, flipDuration * 2.5f);
         float elapsed = 0f;
         while (!Mathf.Approximately(currentFlip01, target) && elapsed < maxWait)
@@ -341,6 +347,7 @@ public class Card3D : MonoBehaviour, ICardView
             IsFaceUp = true;
             targetFlip01 = 1f;
             PlayInkDispelBurst();
+            AudioManager.Instance?.PlayClothWipe();
             RefreshVisuals(keepInkOverlaysForFadeOut: true);
             StartInkOverlayFadeOut();
             return;
@@ -618,6 +625,8 @@ public class Card3D : MonoBehaviour, ICardView
         {
             SetText(cornerRankText, string.Empty, blackSuitColor);
             SetText(cornerSuitText, string.Empty, blackSuitColor);
+            SetText(bottomCornerRankText, string.Empty, blackSuitColor);
+            SetText(bottomCornerSuitText, string.Empty, blackSuitColor);
             SetText(centerRankText, string.Empty, blackSuitColor);
             SetText(centerSuitText, string.Empty, blackSuitColor);
             SetText(stateTagText, string.Empty, blackSuitColor);
@@ -628,6 +637,9 @@ public class Card3D : MonoBehaviour, ICardView
             Color blankCol = new Color(0.84f, 0.86f, 0.92f, 1f);
             SetText(cornerRankText, "✕", blankCol);
             SetText(cornerSuitText, string.Empty, blankCol);
+            SetText(bottomCornerRankText, "✕", blankCol);
+            SetText(bottomCornerSuitText, string.Empty, blankCol);
+            SetCenterLayoutForSpecialCard(isSpecial: true);
             SetText(centerRankText, "碎鏡", blankCol);
             SetText(centerSuitText, "廢牌", new Color(0.70f, 0.72f, 0.78f, 1f));
             SetText(stateTagText, "[忽略]", blankCol);
@@ -638,6 +650,9 @@ public class Card3D : MonoBehaviour, ICardView
             Color wildCol = new Color(0.58f, 0.32f, 0.04f, 1f);
             SetText(cornerRankText, "★", wildCol);
             SetText(cornerSuitText, string.Empty, wildCol);
+            SetText(bottomCornerRankText, "★", wildCol);
+            SetText(bottomCornerSuitText, string.Empty, wildCol);
+            SetCenterLayoutForSpecialCard(isSpecial: true);
             SetText(centerRankText, "萬能", wildCol);
             SetText(centerSuitText, "★", new Color(0.76f, 0.44f, 0.04f, 1f));
             SetText(stateTagText, "[臨時]", wildCol);
@@ -649,9 +664,13 @@ public class Card3D : MonoBehaviour, ICardView
             string rankStr = CurrentCard.GetRankString();
             string suitStr = CurrentCard.GetSuitSymbol();
 
+            // 標準撲克牌版面：左上與右下（倒置 180°）顯示點數＋小花色，正中央僅保留單一放大版花色符號
             SetText(cornerRankText, rankStr, suitColor);
             SetText(cornerSuitText, suitStr, suitColor);
-            SetText(centerRankText, rankStr, suitColor);
+            SetText(bottomCornerRankText, rankStr, suitColor);
+            SetText(bottomCornerSuitText, suitStr, suitColor);
+            SetCenterLayoutForSpecialCard(isSpecial: false);
+            SetText(centerRankText, string.Empty, suitColor);
             SetText(centerSuitText, suitStr, suitColor);
 
             // 狀態短標（封蠟／追視／拓印複製）
@@ -681,6 +700,24 @@ public class Card3D : MonoBehaviour, ICardView
         }
 
         RefreshHighlightFrames();
+    }
+
+    private void SetCenterLayoutForSpecialCard(bool isSpecial)
+    {
+        if (centerRankText != null)
+        {
+            centerRankText.gameObject.SetActive(isSpecial);
+            if (isSpecial)
+            {
+                centerRankText.rectTransform.anchoredPosition = new Vector2(0f, 32f);
+            }
+        }
+
+        if (centerSuitText != null)
+        {
+            centerSuitText.rectTransform.anchoredPosition = isSpecial ? new Vector2(0f, -46f) : new Vector2(0f, 4f);
+            centerSuitText.fontSize = isSpecial ? 78f : 118f;
+        }
     }
 
     private void RefreshHighlightFrames()

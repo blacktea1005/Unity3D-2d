@@ -15,26 +15,26 @@ MonoBehaviour:
   entries:
   - itemType: 0
     displayStyleLabel: "\u758A\u653E\u8C61\u7259\u79D8\u724C"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: 71d9eaad7420b01478fc808848bb1584, type: 3}
+    rotationOffset: {x: 90, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 1
     displayStyleLabel: "\u9280\u6846\u51B0\u85CD\u5C0F\u5713\u93E1"
-    customModelPrefab: {fileID: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: 4d859700816d7b445a3e0965d0b9a283, type: 3}
     rotationOffset: {x: 0, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 2
     displayStyleLabel: "\u8C61\u7259\u53E4\u9285\u704C\u925B\u9AB0"
-    customModelPrefab: {fileID: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: ca549255aa56ed041bdc754b98df6412, type: 3}
     rotationOffset: {x: 0, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 3
     displayStyleLabel: "\u8D64\u7D05\u5C01\u881F\u6728\u67C4\u5370\u7AE0"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: 9cf0f01b497b99844802e6f879ed83c6, type: 3}
+    rotationOffset: {x: 90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 4
@@ -45,49 +45,49 @@ MonoBehaviour:
     scaleMultiplier: 1
   - itemType: 5
     displayStyleLabel: "\u6DF1\u9435\u96D9\u81C2\u79FB\u724C\u593E"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: d4a41740d386fbe438da4ba44fe9f5d5, type: 3}
+    rotationOffset: {x: -90, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 6
     displayStyleLabel: "\u9280\u7070\u4EA4\u53C9\u96D9\u5203\u526A"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: bfec9bf5eae0f114bbc55ba72e28cce9, type: 3}
+    rotationOffset: {x: -90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 7
     displayStyleLabel: "\u6697\u7DCB\u7D05\u8840\u7C89\u7B46\u689D"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: eb88321f57e0e2b409eceaee76121b0f, type: 3}
+    rotationOffset: {x: 90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 8
     displayStyleLabel: "\u7F8A\u76AE\u7D19\u6372\u7B52\u8207\u7D05\u7E69"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: e66dc2a4c195653478825d627decce1a, type: 3}
+    rotationOffset: {x: 90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 9
     displayStyleLabel: "\u7384\u9ED1\u5E7D\u7D2B\u9B3C\u624B"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: 2b6da8b0d204e37409b22cb9f3482f4e, type: 3}
+    rotationOffset: {x: 90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 10
     displayStyleLabel: "\u9ED1\u91D1\u539A\u91CD\u566C\u9B42\u7C4C\u78BC"
-    customModelPrefab: {fileID: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: e20989bc0cc4f6d43830d8a333e9eb8c, type: 3}
     rotationOffset: {x: 0, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 11
     displayStyleLabel: "\u7D2B\u91D1\u5FAE\u659C\u7578\u5F62\u9B3C\u724C"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: d1195e3a1730ba641a50241ca28cccd0, type: 3}
+    rotationOffset: {x: 90, y: 0, z: 0}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1
   - itemType: 12
     displayStyleLabel: "\u6DF1\u7D2B\u85CD\u647A\u5E03"
-    customModelPrefab: {fileID: 0}
-    rotationOffset: {x: 0, y: 0, z: 0}
+    customModelPrefab: {fileID: 919132149155446097, guid: fedc43d84be6af54ca078420f6c54817, type: 3}
+    rotationOffset: {x: 90, y: 0, z: -90}
     positionOffset: {x: 0, y: 0, z: 0}
     scaleMultiplier: 1

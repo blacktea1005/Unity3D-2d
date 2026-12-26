@@ -23,6 +23,7 @@ namespace HoldemRoguelike.EditorTools
         private const string FontAssetPath = "Assets/Art/NotoSansTC-Regular SDF.asset";
         private const string PreviewRtAssetPath = "Assets/Settings/ItemPreview_RT.renderTexture";
         private const string VisualCatalogAssetPath = "Assets/Settings/ItemVisualCatalog3D.asset";
+        private const string AudioFolderPath = "Assets/Audio";
         private const int Holdem3DRendererIndex = 1;
         private static readonly Vector3 StudioWorldPos = new Vector3(0f, -40f, 0f);
 
@@ -69,6 +70,9 @@ namespace HoldemRoguelike.EditorTools
             ItemProp3DFactory.PropMaterialSet sharedMats = Table3DCinematicAndPropsUpgradeTool.CreateOrLoadSharedPropMaterials();
             ItemPreviewStudio3D studio = BuildOrRebuildItemPreviewStudio(layoutRef, sharedMats, visualCatalog);
             BuildAndWire3DItemsCodexUI(activeScene, studio);
+
+            // 5-1. 建立或找回 AudioManager，並從 Assets/Audio/ 自動綁定 11 個 WAV 音效（不使用 Resources.Load）
+            BuildOrWireAudioManager(activeScene);
 
             // 6. 執行完整場景與 13 種道具幾何／外部模型一致性健檢
             List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
@@ -511,6 +515,97 @@ namespace HoldemRoguelike.EditorTools
 
         #endregion
 
+        #region AudioManager Auto-Setup & 11-Clip Wiring
+
+        private static AudioManager BuildOrWireAudioManager(Scene scene)
+        {
+            AudioManager audioMgr = FindComponentInScene<AudioManager>(scene);
+            GameObject rootObj;
+            if (audioMgr == null)
+            {
+                rootObj = FindSceneObjectByName(scene, "AudioManager");
+                if (rootObj == null)
+                {
+                    rootObj = new GameObject("AudioManager");
+                    SceneManager.MoveGameObjectToScene(rootObj, scene);
+                    Undo.RegisterCreatedObjectUndo(rootObj, "Create AudioManager");
+                }
+                audioMgr = Undo.AddComponent<AudioManager>(rootObj);
+            }
+            else
+            {
+                rootObj = audioMgr.gameObject;
+            }
+
+            AudioSource ambientSrc = EnsureChildAudioSource(rootObj.transform, "Ambient_AudioSource", loop: true);
+            AudioSource sfxSrc = EnsureChildAudioSource(rootObj.transform, "Sfx_AudioSource", loop: false);
+
+            SerializedObject so = new SerializedObject(audioMgr);
+            SetObjRef(so, "ambientSource", ambientSrc);
+            SetObjRef(so, "sfxSource", sfxSrc);
+
+            SetObjRef(so, "ambDarkTable", LoadAudioClip("amb_dark_table"));
+            SetObjRef(so, "sfxBellChime", LoadAudioClip("sfx_bell_chime"));
+            SetObjRef(so, "sfxCandleOut", LoadAudioClip("sfx_candle_out"));
+            SetObjRef(so, "sfxCardDeal", LoadAudioClip("sfx_card_deal"));
+            SetObjRef(so, "sfxCardFlip", LoadAudioClip("sfx_card_flip"));
+            SetObjRef(so, "sfxChipClink", LoadAudioClip("sfx_chip_clink"));
+            SetObjRef(so, "sfxClothWipe", LoadAudioClip("sfx_cloth_wipe"));
+            SetObjRef(so, "sfxInkSplash", LoadAudioClip("sfx_ink_splash"));
+            SetObjRef(so, "sfxRaiseFlame", LoadAudioClip("sfx_raise_flame"));
+            SetObjRef(so, "sfxShowdownBoom1", LoadAudioClip("sfx_showdown_boom_1"));
+            SetObjRef(so, "sfxShowdownBoom2", LoadAudioClip("sfx_showdown_boom_2"));
+
+            so.ApplyModifiedProperties();
+            EditorUtility.SetDirty(audioMgr);
+            return audioMgr;
+        }
+
+        private static AudioSource EnsureChildAudioSource(Transform parent, string childName, bool loop)
+        {
+            Transform child = parent.Find(childName);
+            GameObject go;
+            if (child == null)
+            {
+                go = new GameObject(childName);
+                go.transform.SetParent(parent, false);
+                Undo.RegisterCreatedObjectUndo(go, $"Create {childName}");
+            }
+            else
+            {
+                go = child.gameObject;
+            }
+
+            AudioSource src = go.GetComponent<AudioSource>();
+            if (src == null)
+            {
+                src = Undo.AddComponent<AudioSource>(go);
+            }
+
+            src.loop = loop;
+            src.playOnAwake = false;
+            src.spatialBlend = 0f;
+            EditorUtility.SetDirty(src);
+            return src;
+        }
+
+        private static AudioClip LoadAudioClip(string clipBaseName)
+        {
+            string wavPath = $"{AudioFolderPath}/{clipBaseName}.wav";
+            AudioClip clip = AssetDatabase.LoadAssetAtPath<AudioClip>(wavPath);
+            if (clip != null) return clip;
+
+            string[] exts = { ".ogg", ".mp3" };
+            for (int i = 0; i < exts.Length; i++)
+            {
+                clip = AssetDatabase.LoadAssetAtPath<AudioClip>($"{AudioFolderPath}/{clipBaseName}{exts[i]}");
+                if (clip != null) return clip;
+            }
+            return null;
+        }
+
+        #endregion
+
         #region Full Validation & Missing Script Scanning
 
         private static List<string> RunFullValidation(
@@ -639,6 +734,17 @@ namespace HoldemRoguelike.EditorTools
                 if (!studio.HasValidWiring) issues.Add("ItemPreviewStudio3D 攝影機／掛點／RenderTexture 欄位有斷線");
                 if (!studio.HasValidMaterialSet) issues.Add("ItemPreviewStudio3D.materialSet 有材質欄位為 null");
                 if (studio.VisualCatalog == null) issues.Add("ItemPreviewStudio3D.visualCatalog 未綁定 ItemVisualCatalog3D.asset");
+            }
+
+            AudioManager audioMgr = FindComponentInScene<AudioManager>(scene);
+            if (audioMgr == null)
+            {
+                issues.Add("缺少組件：AudioManager");
+            }
+            else
+            {
+                if (!audioMgr.HasValidSources) issues.Add("AudioManager 的 Ambient / SFX AudioSource 未綁定完整");
+                if (!audioMgr.HasAllClipsBound) issues.Add("AudioManager 11 個音效檔（Assets/Audio/*.wav）有欄位為 null");
             }
 
             return issues;

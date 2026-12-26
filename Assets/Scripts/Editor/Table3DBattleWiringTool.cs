@@ -378,10 +378,18 @@ namespace HoldemRoguelike.EditorTools
             GameObject frontTempFrame = CreateCardBorderOverlay("FrontTempCopyFrame", frontCanvas.transform, new Color(0.22f, 0.80f, 0.94f, 0.92f), uiSprite, out _);
             frontTempFrame.SetActive(false);
 
+            // 標準撲克牌對角角標：左上角（正向）與右下角（旋轉 180° 倒置對稱）
             TMP_Text cornerRank = AddCardFaceText("CornerRank_Text", frontCanvas.transform, "A", font, 44f, Color.black, TextAlignmentOptions.TopLeft, new Vector2(-56f, 108f), new Vector2(82f, 54f));
             TMP_Text cornerSuit = AddCardFaceText("CornerSuit_Text", frontCanvas.transform, "♠", font, 38f, Color.black, TextAlignmentOptions.TopLeft, new Vector2(-56f, 64f), new Vector2(82f, 48f));
-            TMP_Text centerRank = AddCardFaceText("CenterRank_Text", frontCanvas.transform, "A", font, 82f, Color.black, TextAlignmentOptions.Center, new Vector2(0f, 12f), new Vector2(180f, 92f));
-            TMP_Text centerSuit = AddCardFaceText("CenterSuit_Text", frontCanvas.transform, "♠", font, 88f, Color.black, TextAlignmentOptions.Center, new Vector2(0f, -66f), new Vector2(180f, 96f));
+            TMP_Text bottomCornerRank = AddCardFaceText("BottomCornerRank_Text", frontCanvas.transform, "A", font, 44f, Color.black, TextAlignmentOptions.TopLeft, new Vector2(56f, -108f), new Vector2(82f, 54f));
+            bottomCornerRank.rectTransform.localEulerAngles = new Vector3(0f, 0f, 180f);
+            TMP_Text bottomCornerSuit = AddCardFaceText("BottomCornerSuit_Text", frontCanvas.transform, "♠", font, 38f, Color.black, TextAlignmentOptions.TopLeft, new Vector2(56f, -64f), new Vector2(82f, 48f));
+            bottomCornerSuit.rectTransform.localEulerAngles = new Vector3(0f, 0f, 180f);
+
+            // 中央區：一般牌僅顯示正中央單一放大版花色符號（centerRank 隱藏）；萬能牌／碎鏡廢牌才啟用雙行特殊標示
+            TMP_Text centerRank = AddCardFaceText("CenterRank_Text", frontCanvas.transform, string.Empty, font, 72f, Color.black, TextAlignmentOptions.Center, new Vector2(0f, 32f), new Vector2(180f, 84f));
+            centerRank.gameObject.SetActive(false);
+            TMP_Text centerSuit = AddCardFaceText("CenterSuit_Text", frontCanvas.transform, "♠", font, 118f, Color.black, TextAlignmentOptions.Center, new Vector2(0f, 4f), new Vector2(180f, 132f));
             TMP_Text stateTag = AddCardFaceText("StateTag_Text", frontCanvas.transform, string.Empty, font, 22f, new Color(0.45f, 0.28f, 0.08f, 1f), TextAlignmentOptions.TopRight, new Vector2(54f, 114f), new Vector2(96f, 34f));
 
             // 烙印角標（血契／鍍金／重擊／暗眼）
@@ -401,14 +409,14 @@ namespace HoldemRoguelike.EditorTools
             TMP_Text enchText = AddCardFaceText("Enchantment_Text", enchRoot.transform, "血契", font, 22f, Color.white, TextAlignmentOptions.Center, Vector2.zero, new Vector2(120f, 32f));
             enchRoot.SetActive(false);
 
-            // 封蠟標記
+            // 封蠟標記（置於左下空角，避免與右下倒置角標及下方中央烙印徽章重疊）
             GameObject sealBadge = new GameObject("FrontSealBadge", typeof(RectTransform));
             sealBadge.transform.SetParent(frontCanvas.transform, false);
             RectTransform sealRt = sealBadge.GetComponent<RectTransform>();
-            sealRt.anchorMin = new Vector2(1f, 0f);
-            sealRt.anchorMax = new Vector2(1f, 0f);
-            sealRt.pivot = new Vector2(1f, 0f);
-            sealRt.anchoredPosition = new Vector2(-10f, 10f);
+            sealRt.anchorMin = new Vector2(0f, 0f);
+            sealRt.anchorMax = new Vector2(0f, 0f);
+            sealRt.pivot = new Vector2(0f, 0f);
+            sealRt.anchoredPosition = new Vector2(10f, 10f);
             sealRt.sizeDelta = new Vector2(46f, 46f);
             Image sealBg = sealBadge.AddComponent<Image>();
             sealBg.sprite = uiSprite;
@@ -500,6 +508,8 @@ namespace HoldemRoguelike.EditorTools
             SetObjRef(so, "frontPaperBgImage", frontPaperBg);
             SetObjRef(so, "cornerRankText", cornerRank);
             SetObjRef(so, "cornerSuitText", cornerSuit);
+            SetObjRef(so, "bottomCornerRankText", bottomCornerRank);
+            SetObjRef(so, "bottomCornerSuitText", bottomCornerSuit);
             SetObjRef(so, "centerRankText", centerRank);
             SetObjRef(so, "centerSuitText", centerSuit);
             SetObjRef(so, "enchantmentBadgeRoot", enchRoot);

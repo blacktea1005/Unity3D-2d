@@ -1107,6 +1107,7 @@ public class GameManager : MonoBehaviour
         if (delta < 0)
         {
             tookDamageThisBattle = true;
+            AudioManager.Instance?.PlayCandleOut();
         }
 
         playerHP = Mathf.Clamp(playerHP + delta, 0, maxPlayerHP);
@@ -1151,6 +1152,10 @@ public class GameManager : MonoBehaviour
     {
         gold = Mathf.Max(0, gold + delta);
         RefreshTopBar();
+        if (delta != 0)
+        {
+            AudioManager.Instance?.PlayChipClink();
+        }
     }
 
     public bool CanAfford(int cost)
@@ -1608,6 +1613,7 @@ public class GameManager : MonoBehaviour
         isRaisedThisHand = true;
         currentStake = raisedDamage;
         OnHandRaisedStateChanged?.Invoke(true);
+        AudioManager.Instance?.PlayRaiseFlame();
         table3DController?.TriggerBossAbilityPulse();
         string foeName = currentEnemy != null ? currentEnemy.displayName : "墨";
         return $"{foeName}把籌碼推向桌心：「這一手我加注到 {currentStake} 血——不敢跟，就棄牌吧。」";
@@ -2267,6 +2273,7 @@ public class GameManager : MonoBehaviour
 
     private void ExecuteDealersBell(int slotIndex, ItemInstance item)
     {
+        AudioManager.Instance?.PlayBellChime();
         string beforeSummary = FormatCommunitySlotsForLog();
 
         // 若莊家牌堆剩餘張數不足 5 張，先將非場上（排除雙方手牌與保留中的鎖定／封蠟公牌）的短牌重洗回牌堆
@@ -3518,6 +3525,7 @@ public class GameManager : MonoBehaviour
         playerRaisedThisHand = true;
         currentStake = raisedDamage;
         OnHandRaisedStateChanged?.Invoke(true);
+        AudioManager.Instance?.PlayRaiseFlame();
         uiManager?.UpdateBetStake(currentStake, isRaisedThisHand, GetTieBonusShortLabel(activeTieBonusThisHand));
         uiManager?.UpdatePhaseMsg($"你主動加注！本手賭注升至 {currentStake} 血（單手雙方合計限加注一次）。");
         UpdateInteractionStates();
@@ -3943,6 +3951,10 @@ public class GameManager : MonoBehaviour
 
             bossHP = Mathf.Max(0, bossHP - finalDamage);
             bossLostThisHand = true;
+            if (finalDamage > 0)
+            {
+                AudioManager.Instance?.PlayCandleOut();
+            }
             table3DController?.TriggerBossDamagePulse();
             uiManager?.UpdateBossHP(bossHP, bossMaxHP);
             OnEnemyHealthChanged?.Invoke(bossHP, bossMaxHP, true);
