@@ -19,16 +19,16 @@ public class MapPathVisualController : MonoBehaviour
     [SerializeField] private RectTransform linesContainer;
 
     [Header("Edge Colors")]
-    [SerializeField] private Color traversedColor = new Color(0.98f, 0.78f, 0.30f, 0.96f);
-    [SerializeField] private Color nextAvailableColor = new Color(1.0f, 0.94f, 0.76f, 0.92f);
-    [SerializeField] private Color futureColor = new Color(0.76f, 0.80f, 0.86f, 0.32f);
-    [SerializeField] private Color missedColor = new Color(0.45f, 0.48f, 0.54f, 0.12f);
+    [SerializeField] private Color traversedColor = new Color(0.80f, 0.45f, 0.22f, 0.96f);     // 亮古銅／暗紅實線
+    [SerializeField] private Color nextAvailableColor = new Color(1.0f, 0.88f, 0.46f, 0.96f);  // 亮金高亮分支
+    [SerializeField] private Color futureColor = new Color(0.46f, 0.48f, 0.52f, 0.20f);        // 低干擾暗灰虛線
+    [SerializeField] private Color missedColor = new Color(0.36f, 0.38f, 0.42f, 0.10f);        // 極淡已錯過灰線
 
     [Header("Edge Widths & Dash")]
     [SerializeField] private float traversedWidth = 5.0f;
-    [SerializeField] private float nextAvailableWidth = 3.5f;
-    [SerializeField] private float futureWidth = 2.5f;
-    [SerializeField] private float missedWidth = 2.0f;
+    [SerializeField] private float nextAvailableWidth = 4.0f;
+    [SerializeField] private float futureWidth = 2.0f;
+    [SerializeField] private float missedWidth = 1.8f;
     [SerializeField] private float dashLength = 14f;
     [SerializeField] private float dashGap = 9f;
 

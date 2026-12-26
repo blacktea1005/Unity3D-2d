@@ -66,16 +66,16 @@ public class MapGenerator : MonoBehaviour
 
     [Header("Connected Graph Visual Settings")]
     [SerializeField] private Vector2 graphNodeBaseSize = new Vector2(106f, 106f);
-    [SerializeField] private float jitterX = 10f;
-    [SerializeField] private float jitterY = 14f;
-    [SerializeField] private Color shopIconColor = new Color(0.95f, 0.76f, 0.28f, 1f);
-    [SerializeField] private Color blacksmithIconColor = new Color(0.90f, 0.45f, 0.22f, 1f);
-    [SerializeField] private Color altarIconColor = new Color(0.75f, 0.24f, 0.56f, 1f);
-    [SerializeField] private Color oasisIconColor = new Color(0.24f, 0.78f, 0.58f, 1f);
-    [SerializeField] private Color eventIconColor = new Color(0.46f, 0.54f, 0.92f, 1f);
-    [SerializeField] private Color mobIconColor = new Color(0.77f, 0.35f, 0.32f, 1f);
-    [SerializeField] private Color eliteIconColor = new Color(0.72f, 0.29f, 0.83f, 1f);
-    [SerializeField] private Color bossIconColor = new Color(0.88f, 0.23f, 0.27f, 1f);
+    [SerializeField] private float jitterX = 12f;
+    [SerializeField] private float jitterY = 16f;
+    [SerializeField] private Color shopIconColor = new Color(0.90f, 0.72f, 0.30f, 1f);
+    [SerializeField] private Color blacksmithIconColor = new Color(0.87f, 0.48f, 0.23f, 1f);
+    [SerializeField] private Color altarIconColor = new Color(0.72f, 0.27f, 0.53f, 1f);
+    [SerializeField] private Color oasisIconColor = new Color(0.18f, 0.62f, 0.43f, 1f);
+    [SerializeField] private Color eventIconColor = new Color(0.42f, 0.49f, 0.91f, 1f);
+    [SerializeField] private Color mobIconColor = new Color(0.76f, 0.33f, 0.30f, 1f);
+    [SerializeField] private Color eliteIconColor = new Color(0.61f, 0.35f, 0.84f, 1f);
+    [SerializeField] private Color bossIconColor = new Color(0.72f, 0.20f, 0.33f, 1f);
 
     private const string DefaultHoverHint = "將游標移至任意節點預覽詳情，點擊金色高亮節點前進";
 
@@ -364,8 +364,8 @@ public class MapGenerator : MonoBehaviour
         if (mapTitleText != null)
         {
             mapTitleText.text = (currentStepIndex == 1 && visitedNodeHistory.Count == 0)
-                ? $"第一區域：{GameManager.Area1Name}｜起點：請點選第 1 步迎戰【墨】（1 / {totalSteps}）"
-                : $"第一區域：{GameManager.Area1Name}｜進度：第 {currentStepIndex} / {totalSteps} 步";
+                ? $"{GameManager.Area1Name}｜{totalSteps} 步路線（起點：第 1 / {totalSteps} 步）"
+                : $"{GameManager.Area1Name}｜{totalSteps} 步路線（進度：第 {currentStepIndex} / {totalSteps} 步）";
         }
 
         SetHoverHint(DefaultHoverHint);
@@ -393,8 +393,8 @@ public class MapGenerator : MonoBehaviour
             {
                 StepDefinition currDef = route[s];
                 StepDefinition nextDef = route[s + 1];
-                float startTrim = (currDef.IsBossStep ? graphNodeBaseSize.x * 1.28f : graphNodeBaseSize.x) * 0.5f + 5f;
-                float endTrim = (nextDef.IsBossStep ? graphNodeBaseSize.x * 1.28f : graphNodeBaseSize.x) * 0.5f + 5f;
+                float startTrim = (currDef.IsBossStep ? graphNodeBaseSize.x * 1.22f : graphNodeBaseSize.x) * 0.5f + 5f;
+                float endTrim = (nextDef.IsBossStep ? graphNodeBaseSize.x * 1.22f : graphNodeBaseSize.x) * 0.5f + 5f;
 
                 int chosenCurr = s < visitedNodeHistory.Count ? visitedNodeHistory[s] : -1;
                 int chosenNext = (s + 1) < visitedNodeHistory.Count ? visitedNodeHistory[s + 1] : -1;
@@ -503,6 +503,21 @@ public class MapGenerator : MonoBehaviour
 
                 positions[s][i] = new Vector2(baseX + dx, baseY + dy);
             }
+
+            // 確保同層多節點具固定有機錯位且彼此絕不重疊
+            if (count > 1)
+            {
+                float minSpacingY = graphNodeBaseSize.y + 18f;
+                for (int i = 1; i < count; i++)
+                {
+                    float upperY = positions[s][i - 1].y;
+                    float currentY = positions[s][i].y;
+                    if (upperY - currentY < minSpacingY)
+                    {
+                        positions[s][i].y = upperY - minSpacingY;
+                    }
+                }
+            }
         }
 
         return positions;
@@ -553,7 +568,9 @@ public class MapGenerator : MonoBehaviour
             baseNodeSize: graphNodeBaseSize,
             hoverEnterCallback: SetHoverHint,
             hoverExitCallback: () => SetHoverHint(DefaultHoverHint),
-            onClickCallback: () => OnAvailableNodeClicked(capturedOptionIdx, capturedKind));
+            onClickCallback: () => OnAvailableNodeClicked(capturedOptionIdx, capturedKind),
+            typeFillColor: GetNodeFillColor(kind),
+            iconSymbol: GetNodeSymbol(kind));
     }
 
     private void OnAvailableNodeClicked(int optionIndex, MapNodeKind kind)
@@ -649,6 +666,40 @@ public class MapGenerator : MonoBehaviour
             MapNodeKind.MobInkedApprentice => mobIconColor,
             MapNodeKind.EliteInkEyeOverseer => eliteIconColor,
             _ => bossIconColor
+        };
+    }
+
+    private static Color GetNodeFillColor(MapNodeKind kind)
+    {
+        return kind switch
+        {
+            MapNodeKind.Shop => new Color(0.16f, 0.13f, 0.065f, 0.96f),
+            MapNodeKind.Blacksmith => new Color(0.16f, 0.095f, 0.06f, 0.96f),
+            MapNodeKind.Altar => new Color(0.145f, 0.065f, 0.12f, 0.96f),
+            MapNodeKind.Oasis => new Color(0.06f, 0.135f, 0.105f, 0.96f),
+            MapNodeKind.UnknownEvent => new Color(0.08f, 0.095f, 0.175f, 0.96f),
+            MapNodeKind.MobInkedApprentice => new Color(0.15f, 0.075f, 0.085f, 0.96f),
+            MapNodeKind.EliteInkEyeOverseer => new Color(0.125f, 0.07f, 0.175f, 0.96f),
+            _ => new Color(0.165f, 0.055f, 0.105f, 0.97f)
+        };
+    }
+
+    private static string GetNodeSymbol(MapNodeKind kind)
+    {
+        // 全部符號均已確認存在於 Assets/Art/NotoSansTC-Regular.ttf（絕不缺字變方框）
+        return kind switch
+        {
+            MapNodeKind.Boss1 => "★",
+            MapNodeKind.Boss2 => "★",
+            MapNodeKind.Boss3 => "★",
+            MapNodeKind.EliteInkEyeOverseer => "❖",
+            MapNodeKind.MobInkedApprentice => "♠",
+            MapNodeKind.Shop => "◎",
+            MapNodeKind.Blacksmith => "‡",
+            MapNodeKind.Altar => "※",
+            MapNodeKind.UnknownEvent => "？",
+            MapNodeKind.Oasis => "✚",
+            _ => "◆"
         };
     }
 

@@ -23,6 +23,7 @@ namespace HoldemRoguelike.EditorTools
         private const string FontAssetPath = "Assets/Art/NotoSansTC-Regular SDF.asset";
         private const string PreviewRtAssetPath = "Assets/Settings/ItemPreview_RT.renderTexture";
         private const string VisualCatalogAssetPath = "Assets/Settings/ItemVisualCatalog3D.asset";
+        private const string MapParchmentBgPath = "Assets/Art/UI/Map_Parchment_BG.jpeg";
         private const string AudioFolderPath = "Assets/Audio";
         private const int Holdem3DRendererIndex = 1;
         private static readonly Vector3 StudioWorldPos = new Vector3(0f, -40f, 0f);
@@ -73,6 +74,9 @@ namespace HoldemRoguelike.EditorTools
 
             // 5-1. 建立或找回 AudioManager，並從 Assets/Audio/ 自動綁定 11 個 WAV 音效（不使用 Resources.Load）
             BuildOrWireAudioManager(activeScene);
+
+            // 5-2. 套用 3D 暗黑賭桌風格 MapPanel 卷軸底板、四周暗角、頂部標題與右側圖例（僅作用於 SampleScene_3D）
+            Style3DMapPanelDarkScroll(activeScene);
 
             // 6. 執行完整場景與 13 種道具幾何／外部模型一致性健檢
             List<string> issues = RunFullValidation(activeScene, sharedMats, visualCatalog, out int checkedItemCount, out int customModelCount);
@@ -846,6 +850,254 @@ namespace HoldemRoguelike.EditorTools
             {
                 AssetDatabase.CreateFolder(parentFolder, newFolderName);
             }
+        }
+
+        private static Sprite LoadSpriteFromAssetPath(string assetPath)
+        {
+            Sprite direct = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+            if (direct != null) return direct;
+
+            UnityEngine.Object[] all = AssetDatabase.LoadAllAssetsAtPath(assetPath);
+            if (all != null)
+            {
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (all[i] is Sprite s) return s;
+                }
+            }
+            return null;
+        }
+
+        private static void Style3DMapPanelDarkScroll(Scene activeScene)
+        {
+            GameObject mapPanel = FindSceneObjectByName(activeScene, "MapPanel");
+            if (mapPanel == null) return;
+
+            TMP_FontAsset font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(FontAssetPath);
+            Sprite parchmentSprite = LoadSpriteFromAssetPath(MapParchmentBgPath);
+
+            // 1. 套用羊皮紙底圖至 MapPanel 主底板（Color = 純白 #FFFFFF、Alpha 1.0，保留完整羊皮紙質感）
+            Image panelBg = mapPanel.GetComponent<Image>();
+            if (panelBg != null)
+            {
+                Undo.RecordObject(panelBg, "Apply Map_Parchment_BG to MapPanel");
+                if (parchmentSprite != null)
+                {
+                    panelBg.sprite = parchmentSprite;
+                    panelBg.type = Image.Type.Simple;
+                    panelBg.preserveAspect = false;
+                    panelBg.color = Color.white;
+                }
+                else
+                {
+                    Debug.LogWarning($"[Table3DMasterSetupTool] 找不到羊皮紙底圖 Sprite：{MapParchmentBgPath}，暫以深炭黑褐底色代替。");
+                    Color darkBackdrop = HexColor("#1C1816");
+                    darkBackdrop.a = 0.95f;
+                    panelBg.color = darkBackdrop;
+                }
+            }
+
+            // 2. 移除原本多餘的純色暗角遮罩層，避免蓋住羊皮紙邊框細節
+            DestroyAllChildrenNamed(mapPanel.transform, "MapVignette_Overlay");
+
+            // 3. 隱藏 MapScroll_Frame 原本重複的純色底板與多餘外框，僅保留作為節點／連線排版容器
+            Transform scrollTrans = FindChildRecursive(mapPanel.transform, "MapScroll_Frame");
+            if (scrollTrans != null)
+            {
+                Image scrollBg = scrollTrans.GetComponent<Image>();
+                if (scrollBg != null)
+                {
+                    Undo.RecordObject(scrollBg, "Hide Redundant MapScroll_Frame Solid Fill");
+                    scrollBg.color = new Color(0f, 0f, 0f, 0f);
+                    scrollBg.enabled = false;
+                }
+
+                Outline scrollOutline = scrollTrans.GetComponent<Outline>();
+                if (scrollOutline != null)
+                {
+                    Undo.RecordObject(scrollOutline, "Disable Redundant MapScroll_Frame Outline");
+                    scrollOutline.enabled = false;
+                }
+
+                DestroyAllChildrenNamed(scrollTrans, "MapScroll_InnerRim");
+
+                // 調整連線與節點容器範圍，讓頂部標題列與底部說明銘牌不壓到任何節點
+                Transform linesTrans = scrollTrans.Find("MapLines_Container");
+                if (linesTrans is RectTransform linesRt)
+                {
+                    Undo.RecordObject(linesRt, "Adjust MapLines_Container");
+                    linesRt.offsetMin = new Vector2(48f, 82f);
+                    linesRt.offsetMax = new Vector2(-48f, -86f);
+                }
+
+                Transform nodesTrans = scrollTrans.Find("MapNodes_Container");
+                if (nodesTrans is RectTransform nodesRt)
+                {
+                    Undo.RecordObject(nodesRt, "Adjust MapNodes_Container");
+                    nodesRt.offsetMin = new Vector2(48f, 82f);
+                    nodesRt.offsetMax = new Vector2(-48f, -86f);
+                }
+
+                // 4. 頂部區域標題（左）＋ 簡易圖例（右）＋ 古銅金分隔線 ＋ 底部懸停提示銘牌
+                Transform overlayTrans = scrollTrans.Find("MapOverlay_Bar");
+                if (overlayTrans != null)
+                {
+                    DestroyAllChildrenNamed(overlayTrans, "MapHeader_Divider");
+                    DestroyAllChildrenNamed(overlayTrans, "MapHoverHint_Bg");
+
+                    GameObject divider = CreateUIObject("MapHeader_Divider", overlayTrans);
+                    RectTransform divRt = divider.GetComponent<RectTransform>();
+                    divRt.anchorMin = new Vector2(0f, 1f);
+                    divRt.anchorMax = new Vector2(1f, 1f);
+                    divRt.pivot = new Vector2(0.5f, 0.5f);
+                    divRt.offsetMin = new Vector2(28f, -72f);
+                    divRt.offsetMax = new Vector2(-28f, -70f);
+                    Image divImg = divider.AddComponent<Image>();
+                    divImg.color = new Color(0.70f, 0.54f, 0.28f, 0.45f);
+                    divImg.raycastTarget = false;
+
+                    TMP_Text titleTmp = FindChildRecursive(overlayTrans, "MapScrollTitle_Text")?.GetComponent<TMP_Text>();
+                    if (titleTmp != null)
+                    {
+                        Undo.RecordObject(titleTmp.rectTransform, "Layout MapScrollTitle_Text Left");
+                        Undo.RecordObject(titleTmp, "Style MapScrollTitle_Text");
+                        RectTransform rt = titleTmp.rectTransform;
+                        rt.anchorMin = new Vector2(0f, 1f);
+                        rt.anchorMax = new Vector2(0f, 1f);
+                        rt.pivot = new Vector2(0f, 0.5f);
+                        rt.anchoredPosition = new Vector2(36f, -38f);
+                        rt.sizeDelta = new Vector2(760f, 44f);
+
+                        if (font != null) titleTmp.font = font;
+                        titleTmp.text = "染墨前廳｜10 步路線（第 1 / 10 步）";
+                        titleTmp.alignment = TextAlignmentOptions.Left;
+                        titleTmp.color = new Color(0.98f, 0.88f, 0.58f, 1f);
+                        titleTmp.fontStyle = FontStyles.Bold;
+                        titleTmp.textWrappingMode = TextWrappingModes.NoWrap;
+                        titleTmp.enableAutoSizing = true;
+                        titleTmp.fontSizeMin = 20f;
+                        titleTmp.fontSizeMax = 28f;
+
+                        Shadow titleShadow = titleTmp.GetComponent<Shadow>();
+                        if (titleShadow == null) titleShadow = titleTmp.gameObject.AddComponent<Shadow>();
+                        titleShadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
+                        titleShadow.effectDistance = new Vector2(1.5f, -1.5f);
+                    }
+
+                    TMP_Text legendTmp = FindChildRecursive(overlayTrans, "MapLegend_Text")?.GetComponent<TMP_Text>();
+                    if (legendTmp != null)
+                    {
+                        Undo.RecordObject(legendTmp.rectTransform, "Layout MapLegend_Text Top-Right");
+                        Undo.RecordObject(legendTmp, "Style MapLegend_Text");
+                        RectTransform rt = legendTmp.rectTransform;
+                        rt.anchorMin = new Vector2(1f, 1f);
+                        rt.anchorMax = new Vector2(1f, 1f);
+                        rt.pivot = new Vector2(1f, 0.5f);
+                        rt.anchoredPosition = new Vector2(-36f, -38f);
+                        rt.sizeDelta = new Vector2(880f, 38f);
+
+                        if (font != null) legendTmp.font = font;
+                        legendTmp.text = "<color=#C93B60>★ Boss</color>   <color=#9B59D6>❖ 精英</color>   <color=#E6B84C>◎ 商店</color>   <color=#DF7A3B>‡ 鐵匠</color>   <color=#B84488>※ 祭壇</color>   <color=#6A7EE8>？ 事件</color>   <color=#2E9E6E>✚ 綠洲</color>";
+                        legendTmp.alignment = TextAlignmentOptions.Right;
+                        legendTmp.color = new Color(0.92f, 0.90f, 0.86f, 0.96f);
+                        legendTmp.fontStyle = FontStyles.Normal;
+                        legendTmp.textWrappingMode = TextWrappingModes.NoWrap;
+                        legendTmp.enableAutoSizing = true;
+                        legendTmp.fontSizeMin = 15f;
+                        legendTmp.fontSizeMax = 18f;
+
+                        Shadow legendShadow = legendTmp.GetComponent<Shadow>();
+                        if (legendShadow == null) legendShadow = legendTmp.gameObject.AddComponent<Shadow>();
+                        legendShadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
+                        legendShadow.effectDistance = new Vector2(1.2f, -1.2f);
+                    }
+
+                    // 底部暗金懸停說明銘牌（確保文字在羊皮紙上依然清晰易讀）
+                    GameObject hintBgObj = CreateUIObject("MapHoverHint_Bg", overlayTrans);
+                    hintBgObj.transform.SetAsFirstSibling();
+                    RectTransform hintBgRt = hintBgObj.GetComponent<RectTransform>();
+                    hintBgRt.anchorMin = new Vector2(0.5f, 0f);
+                    hintBgRt.anchorMax = new Vector2(0.5f, 0f);
+                    hintBgRt.pivot = new Vector2(0.5f, 0.5f);
+                    hintBgRt.anchoredPosition = new Vector2(0f, 36f);
+                    hintBgRt.sizeDelta = new Vector2(1580f, 42f);
+
+                    Image hintBgImg = hintBgObj.AddComponent<Image>();
+                    hintBgImg.color = new Color(0.06f, 0.05f, 0.045f, 0.78f);
+                    hintBgImg.raycastTarget = false;
+
+                    Outline hintOutline = hintBgObj.AddComponent<Outline>();
+                    hintOutline.effectColor = new Color(0.68f, 0.52f, 0.26f, 0.62f);
+                    hintOutline.effectDistance = new Vector2(1.2f, -1.2f);
+
+                    TMP_Text hoverTmp = FindChildRecursive(overlayTrans, "MapHoverHint_Text")?.GetComponent<TMP_Text>();
+                    if (hoverTmp != null)
+                    {
+                        Undo.RecordObject(hoverTmp.rectTransform, "Layout MapHoverHint_Text");
+                        Undo.RecordObject(hoverTmp, "Style MapHoverHint_Text");
+                        RectTransform rt = hoverTmp.rectTransform;
+                        rt.anchorMin = new Vector2(0.5f, 0f);
+                        rt.anchorMax = new Vector2(0.5f, 0f);
+                        rt.pivot = new Vector2(0.5f, 0.5f);
+                        rt.anchoredPosition = new Vector2(0f, 36f);
+                        rt.sizeDelta = new Vector2(1540f, 36f);
+
+                        if (font != null) hoverTmp.font = font;
+                        hoverTmp.color = new Color(0.96f, 0.93f, 0.85f, 0.98f);
+                        hoverTmp.alignment = TextAlignmentOptions.Center;
+                        hoverTmp.fontSizeMin = 15f;
+                        hoverTmp.fontSizeMax = 20f;
+                    }
+                }
+            }
+
+            // 5. 同步 MapPathVisualController 的暗黑古銅／亮金／低干擾暗灰連線色盤（未解鎖 alpha 0.22）
+            MapPathVisualController pathCtrl = mapPanel.GetComponent<MapPathVisualController>();
+            if (pathCtrl != null)
+            {
+                SerializedObject pathSo = new SerializedObject(pathCtrl);
+                SetColorProp(pathSo, "traversedColor", new Color(0.80f, 0.45f, 0.22f, 0.96f));
+                SetColorProp(pathSo, "nextAvailableColor", new Color(1.0f, 0.88f, 0.46f, 0.96f));
+                SetColorProp(pathSo, "futureColor", new Color(0.46f, 0.48f, 0.52f, 0.22f));
+                SetColorProp(pathSo, "missedColor", new Color(0.36f, 0.38f, 0.42f, 0.10f));
+                SetFloatProp(pathSo, "traversedWidth", 5.0f);
+                SetFloatProp(pathSo, "nextAvailableWidth", 4.0f);
+                SetFloatProp(pathSo, "futureWidth", 2.0f);
+                SetFloatProp(pathSo, "missedWidth", 1.8f);
+                pathSo.ApplyModifiedProperties();
+                EditorUtility.SetDirty(pathCtrl);
+            }
+
+            // 6. 同步 MapGenerator 在 SampleScene_3D 的節點分級色盤與有機錯位幅度
+            MapGenerator mapGen = FindComponentInScene<MapGenerator>(activeScene);
+            if (mapGen != null)
+            {
+                SerializedObject mgSo = new SerializedObject(mapGen);
+                SetFloatProp(mgSo, "jitterX", 12f);
+                SetFloatProp(mgSo, "jitterY", 16f);
+                SetColorProp(mgSo, "bossIconColor", new Color(0.72f, 0.20f, 0.33f, 1f));
+                SetColorProp(mgSo, "eliteIconColor", new Color(0.61f, 0.35f, 0.84f, 1f));
+                SetColorProp(mgSo, "mobIconColor", new Color(0.76f, 0.33f, 0.30f, 1f));
+                SetColorProp(mgSo, "shopIconColor", new Color(0.90f, 0.72f, 0.30f, 1f));
+                SetColorProp(mgSo, "blacksmithIconColor", new Color(0.87f, 0.48f, 0.23f, 1f));
+                SetColorProp(mgSo, "eventIconColor", new Color(0.42f, 0.49f, 0.91f, 1f));
+                SetColorProp(mgSo, "altarIconColor", new Color(0.72f, 0.27f, 0.53f, 1f));
+                SetColorProp(mgSo, "oasisIconColor", new Color(0.18f, 0.62f, 0.43f, 1f));
+                mgSo.ApplyModifiedProperties();
+                EditorUtility.SetDirty(mapGen);
+            }
+        }
+
+        private static void SetColorProp(SerializedObject so, string propName, Color value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.colorValue = value;
+        }
+
+        private static void SetFloatProp(SerializedObject so, string propName, float value)
+        {
+            SerializedProperty prop = so.FindProperty(propName);
+            if (prop != null) prop.floatValue = value;
         }
 
         private static void DestroyAllChildrenNamed(Transform parent, string name)
