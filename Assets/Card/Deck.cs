@@ -40,17 +40,7 @@ public class Deck
     /// </summary>
     public void RebuildExcluding(IEnumerable<Card> excludedCards)
     {
-        HashSet<(Suit, Rank)> excluded = new HashSet<(Suit, Rank)>();
-        if (excludedCards != null)
-        {
-            foreach (Card c in excludedCards)
-            {
-                if (c != null)
-                {
-                    excluded.Add((c.Suit, c.Rank));
-                }
-            }
-        }
+        HashSet<(Suit, Rank)> excluded = BuildExclusionSet(excludedCards);
 
         cards.Clear();
         foreach (Suit suit in System.Enum.GetValues(typeof(Suit)))
@@ -69,7 +59,69 @@ public class Deck
             }
         }
 
+        // 極端保底：若排除後為空牌堆（正常 36 張短牌不會發生），安全回退為完整 36 張避免空牌例外
+        if (cards.Count == 0)
+        {
+            ResetAndShuffle();
+            return;
+        }
+
         Shuffle();
+    }
+
+    /// <summary>
+    /// 從目前牌堆頂部向下尋找並抽取 1 張不與 excludedCards（花色與點數完全相同）重複的牌。
+    /// 全程線性單次掃描，絕不發生死迴圈；若剩餘牌皆撞牌則自動重洗排除後的牌堆一次，最後保底安全抽牌。
+    /// </summary>
+    public Card DrawCardExcluding(IEnumerable<Card> excludedCards)
+    {
+        HashSet<(Suit, Rank)> excluded = BuildExclusionSet(excludedCards);
+
+        if (cards.Count == 0)
+        {
+            RebuildExcluding(excludedCards);
+        }
+
+        for (int i = cards.Count - 1; i >= 0; i--)
+        {
+            Card c = cards[i];
+            if (c != null && !excluded.Contains((c.Suit, c.Rank)))
+            {
+                cards.RemoveAt(i);
+                return c;
+            }
+        }
+
+        // 若剩餘幾張剛好全都與排除清單撞牌，重洗一次排除後的 36 張短牌再抽
+        RebuildExcluding(excludedCards);
+        for (int i = cards.Count - 1; i >= 0; i--)
+        {
+            Card c = cards[i];
+            if (c != null && !excluded.Contains((c.Suit, c.Rank)))
+            {
+                cards.RemoveAt(i);
+                return c;
+            }
+        }
+
+        return DrawCard();
+    }
+
+    private static HashSet<(Suit, Rank)> BuildExclusionSet(IEnumerable<Card> excludedCards)
+    {
+        HashSet<(Suit, Rank)> excluded = new HashSet<(Suit, Rank)>();
+        if (excludedCards != null)
+        {
+            foreach (Card c in excludedCards)
+            {
+                // 碎鏡廢牌與萬能牌不佔用標準短牌花色點數，不列入排除
+                if (c != null && !c.isCurseBlank && !c.isWildcard)
+                {
+                    excluded.Add((c.Suit, c.Rank));
+                }
+            }
+        }
+        return excluded;
     }
 
     public void Shuffle()

@@ -1257,24 +1257,28 @@ public class GameManager : MonoBehaviour
             yield return StartCoroutine(presenter.PlayBossIntroSequence(currentEnemy, playerHP, bossHP));
         }
 
-        // 不對稱 36 張雙牌堆：玩家手牌從 masterPlayerDeck 深拷貝洗牌（若下場有碎鏡廢牌則混入）；敵方與公牌由 dealerDeck 發放
+        // 不對稱 36 張雙牌堆：先由玩家專屬牌庫發 2 張手牌，再由莊家牌堆排除玩家當前手牌後發放 Boss 手牌（2 張）與公牌（5 張）
         currentHandPlayerDeck.LoadFromClonedCards(masterPlayerDeck);
         if (activeBattleTempBlankCards > 0)
         {
             currentHandPlayerDeck.MixInCurseBlankCards(activeBattleTempBlankCards);
         }
-        dealerDeck.ResetAndShuffle();
 
         bossHand.Clear();
         playerHand.Clear();
         playerHandInked[0] = false;
         playerHandInked[1] = false;
-        bossHand.AddRange(dealerDeck.DrawCards(2));
+
         playerHand.AddRange(currentHandPlayerDeck.DrawCards(2));
+        dealerDeck.RebuildExcluding(playerHand);
+        for (int i = 0; i < 2; i++)
+        {
+            bossHand.Add(DrawCardFromDealerExcludingPlayerHand());
+        }
 
         for (int i = 0; i < communitySlots.Length; i++)
         {
-            communitySlots[i].Card = dealerDeck.DrawCard();
+            communitySlots[i].Card = DrawCardFromDealerExcludingPlayerHand();
             communitySlots[i].IsInked = false;
             communitySlots[i].IsLocked = false;
             communitySlots[i].IsSealed = false;
@@ -2337,7 +2341,7 @@ public class GameManager : MonoBehaviour
                 continue;
             }
 
-            communitySlots[i].Card = dealerDeck.DrawCard();
+            communitySlots[i].Card = DrawCardFromDealerExcludingPlayerHand();
             communitySlots[i].IsInked = false;
             communitySlots[i].IsLocked = false;
             communitySlots[i].IsSealed = false;
@@ -2429,20 +2433,50 @@ public class GameManager : MonoBehaviour
         return string.Join(" ", parts);
     }
 
+    private Card DrawCardFromDealerExcludingPlayerHand()
+    {
+        return dealerDeck.DrawCardExcluding(playerHand);
+    }
+
     private Card DrawMatchingSuitOrKeep(Suit targetSuit, Card fallback)
     {
         int attempts = Mathf.Min(12, dealerDeck.RemainingCount);
         for (int i = 0; i < attempts; i++)
         {
-            Card candidate = dealerDeck.DrawCard();
+            Card candidate = DrawCardFromDealerExcludingPlayerHand();
             if (candidate.Suit == targetSuit)
             {
                 return candidate;
             }
         }
 
-        // 若牌堆暫時未抽到目標花色，直接將該牌花色轉化為保底花色
-        return new Card(targetSuit, fallback.Rank);
+        // 若牌堆暫時未抽到目標花色，直接將該牌花色轉化為保底花色（避免與玩家當前手牌同花色同點數）
+        Rank candidateRank = fallback.Rank;
+        if (IsDuplicateOfPlayerHand(targetSuit, candidateRank))
+        {
+            foreach (Rank r in Enum.GetValues(typeof(Rank)))
+            {
+                if (r >= Deck.MinShortDeckRank && !IsDuplicateOfPlayerHand(targetSuit, r))
+                {
+                    candidateRank = r;
+                    break;
+                }
+            }
+        }
+        return new Card(targetSuit, candidateRank);
+    }
+
+    private bool IsDuplicateOfPlayerHand(Suit suit, Rank rank)
+    {
+        for (int i = 0; i < playerHand.Count; i++)
+        {
+            Card c = playerHand[i];
+            if (c != null && !c.isCurseBlank && !c.isWildcard && c.Suit == suit && c.Rank == rank)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ExecuteUnderTableMirror(int slotIndex, ItemInstance item)
